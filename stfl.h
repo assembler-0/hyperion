@@ -329,7 +329,11 @@
 #define STFL_139_MULTIPLE_EPOCH      139    /* Multiple-epoch facility. If
                                                bit 139 is one, bits 25 and
                                                28 are also one.          */
-#define STFL_140_IBM_INTERNAL        140    /* IBM internal use          */
+#define STFL_140_EXT_LEN_SCCB        140    /* Extended-length-SCCB: READ
+                                               SCP INFO and READ CPU INFO
+                                               SCCBs may cross a 4K page
+                                               and report the length they
+                                               require.                  */
 
 #define STFL_141_IBM_INTERNAL        141    /* IBM internal use          */
 

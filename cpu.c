@@ -72,6 +72,78 @@
 #endif
 
 /*-------------------------------------------------------------------*/
+#if defined( FEATURE_001_ZARCH_INSTALLED_FACILITY )
+/* Affine's prefixed lowcore wire format v1 (Z-LOG-1). */
+static void ARCH_DEP( display_affine_crash )( REGS* regs )
+{
+    enum { OFFSET = 0x1400, SIZE = 256, TEXT = 128, MAX_FRAMES = 8 };
+    const U64 wait = regs->psw.IA;
+    const char* engine = PTYPSTR( regs->cpuad );
+    const unsigned cpu = regs->cpuad;
+    BYTE record[SIZE];
+    char message[SIZE - TEXT + 1];
+    static const char* const causes[] = { "kernel fatal", "program interruption", "machine check" };
+
+    if (SIE_MODE( regs ) ||
+        (wait != 0xAE0000 &&
+            (wait < 0xAF0000 || wait > 0xB0FFFE || (wait & 1))))
+        return;
+
+    if (regs->PX > regs->mainlim || regs->mainlim - regs->PX < OFFSET + SIZE - 1)
+    {
+        WRMSG( HHC00837, "W", engine, cpu );
+        return;
+    }
+    memcpy( record, regs->mainstor + regs->PX + OFFSET, sizeof( record ) );
+    const unsigned cause = record[12];
+    const unsigned flags = record[13];
+    const unsigned depth = record[14];
+    if (memcmp( record, "AFNCRASH", 8 ) || fetch_hw( record + 8 ) != 1 ||
+        fetch_hw( record + 10 ) != SIZE || cause >= sizeof( causes ) / sizeof( causes[0] ) ||
+        (flags & ~0x3F) || depth > MAX_FRAMES || record[15])
+    {
+        WRMSG( HHC00837, "W", engine, cpu );
+        return;
+    }
+
+    unsigned i = 0;
+    for (; i < SIZE - TEXT && record[TEXT + i]; i++)
+    {
+        const BYTE byte = record[TEXT + i];
+        message[i] = byte >= 0x20 && byte <= 0x7E ? byte : '?';
+    }
+    message[i] = 0;
+    WRMSG( HHC00832, "I", engine, cpu, (U64)regs->PX, wait,
+        causes[cause], fetch_dw( record + 40 ), flags, message, (flags & 32) ? " [truncated]" : "" );
+
+    if (flags & 7)
+    {
+        char mask[17] = "-", address[17] = "-", r14[17] = "-", r15[17] = "-";
+        if (flags & 1)
+            MSGBUF( mask, "%016"PRIX64, fetch_dw( record + 16 ) );
+        if (flags & 2)
+            MSGBUF( address, "%016"PRIX64, fetch_dw( record + 24 ) );
+        if (flags & 4)
+        {
+            MSGBUF( r14, "%016"PRIX64, fetch_dw( record + 48 ) );
+            MSGBUF( r15, "%016"PRIX64, fetch_dw( record + 32 ) );
+        }
+        WRMSG( HHC00833, "I", engine, cpu, mask, address, r14, r15 );
+    }
+
+    const U64 stack = fetch_dw( record + 56 );
+    if (stack)
+    {
+        char frames[MAX_FRAMES * 17 + 1] = "";
+        for (i = 0; i < depth; i++)
+            snprintf( frames + i * 17, 18, " %016"PRIX64, fetch_dw( record + 64 + i * 8 ) );
+        WRMSG( HHC00836, "I", engine, cpu, (flags & 8) ? "interrupted" : "terminal",
+            stack, (flags & 16) ? " (incomplete)" : "", depth ? frames + 1 : "-" );
+    }
+}
+#endif
+
+/*-------------------------------------------------------------------*/
 /* Put all the CPUs in the configuration in check-stop state         */
 /* Caller *MUST* hold INTLOCK!                                       */
 /*-------------------------------------------------------------------*/
@@ -1712,7 +1784,7 @@ void (ATTR_REGPARM(1) ARCH_DEP(process_interrupt))(REGS *regs)
     if (likely(regs->cpustate == CPUSTATE_STARTED))
     {
         /* Process machine check interrupt */
-        if ( OPEN_IC_MCKPENDING(regs) )
+        if ( regs->mck_inject_pending || OPEN_IC_MCKPENDING(regs) )
         {
             PERFORM_SERIALIZATION (regs);
             PERFORM_CHKPT_SYNC (regs);
@@ -1883,6 +1955,10 @@ cpustate_stopping:
                 WRMSG( HHC00826, "W", PTYPSTR( regs->cpuad ),
                     regs->cpuad, "auto-" );
             }
+#if defined( FEATURE_001_ZARCH_INSTALLED_FACILITY )
+            if (sysblk.ostailor & OSTAILOR_AFFINE)
+                ARCH_DEP( display_affine_crash )( regs );
+#endif
             regs->cpustate = CPUSTATE_STOPPING;
             RELEASE_INTLOCK( regs );
             longjmp( regs->progjmp, SIE_NO_INTERCEPT );
@@ -2298,6 +2374,7 @@ void ARCH_DEP( process_trace )( REGS* regs, BYTE* dest )
     #define   _GEN_ARCH     _ARCH_NUM_2
     #include "cpu.c"
   #endif
+
 
 /*-------------------------------------------------------------------*/
 /*          (delineates ARCH_DEP from non-arch_dep)                  */

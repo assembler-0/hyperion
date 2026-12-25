@@ -1237,7 +1237,7 @@ U16     rfx, rsx, rtx;                  /* Region first/second/third
 U16     sx, px;                         /* Segment and page index,
                                            + 3 low-order zero bits   */
 
-    regs->dat.pvtaddr = regs->dat.protect = 0;
+    regs->dat.pvtaddr = regs->dat.protect = regs->dat.iep = 0;
 
     /* Load the address space control element */
     if (ARCH_DEP(load_address_space_designator) (arn, regs, acctype))
@@ -1520,6 +1520,10 @@ U16     sx, px;                         /* Segment and page index,
                 if (ste & ZSEGTAB_P)
                     regs->dat.protect |= 1;
 
+#if defined( FEATURE_130_INSTR_EXEC_PROT_FACILITY )
+                regs->dat.iep = (ste & ZSEGTAB_IEP) != 0;
+#endif
+
                 /* For LPTEA instruction, return the address of the STE */
                 if (unlikely(acctype & ACC_LPTEA))
                 {
@@ -1543,8 +1547,12 @@ U16     sx, px;                         /* Segment and page index,
                 {
                     regs->tlb.TLB_ASD(tlbix)   = regs->dat.asd;
                     regs->tlb.TLB_VADDR(tlbix) = (vaddr & TLBID_PAGEMASK) | regs->tlbID;
-                    /* Fake 4K PTE for TLB purposes */
-                    regs->tlb.TLB_PTE(tlbix)   = ((ste & ZSEGTAB_SFAA) | (vaddr & ~ZSEGTAB_SFAA)) & PAGEFRAME_PAGEMASK;
+                    /* The synthetic PTE retains the leaf's IEP bit. */
+                    regs->tlb.TLB_PTE(tlbix) = regs->dat.rpfra;
+#if defined( FEATURE_130_INSTR_EXEC_PROT_FACILITY )
+                    if (regs->dat.iep)
+                        regs->tlb.TLB_PTE(tlbix) |= ZPGETAB_IEP;
+#endif
                     regs->tlb.common[tlbix]    = (ste & SEGTAB_COMMON) ? 1 : 0;
                     regs->tlb.protect[tlbix]   = regs->dat.protect;
                     regs->tlb.acc[tlbix]       = 0;
@@ -1618,6 +1626,10 @@ U16     sx, px;                         /* Segment and page index,
             regs->tlb.main[tlbix]      = NULL;
         }
     }
+
+#if defined( FEATURE_130_INSTR_EXEC_PROT_FACILITY )
+    regs->dat.iep = (pte & ZPGETAB_IEP) != 0;
+#endif
 
     if(!(acctype & ACC_PTE))
     {
@@ -1831,7 +1843,7 @@ tran_excp_addr:
     if (FACILITY_ENABLED( 075_ACC_EX_FS_INDIC, regs ))
     {
         /* Set the fetch/store indication bits 52-53 in the TEA */
-        if (acctype & ACC_READ)
+        if (acctype & (ACC_READ | ACCTYPE_INSTFETCH))
         {
             regs->TEA |= TEA_FETCH;
         }
@@ -2364,6 +2376,8 @@ RADR    aaddr;                          /* Absolute address          */
 RADR    apfra;                          /* Abs page frame address    */
 int     ix = TLBIX(addr);               /* TLB index                 */
 
+    regs->dat.iep = 0;
+
     /* Convert logical address to real address */
     if ( (REAL_MODE(&regs->psw) || arn == USE_REAL_ADDR)
 #if defined( FEATURE_SIE )
@@ -2400,6 +2414,19 @@ int     ix = TLBIX(addr);               /* TLB index                 */
     if (regs->dat.protect
      && (acctype & (ACC_WRITE|ACC_CHECK)))
         goto vabs_prot_excp;
+
+#if defined( FEATURE_130_INSTR_EXEC_PROT_FACILITY )
+    if (unlikely(acctype == ACCTYPE_INSTFETCH && regs->dat.iep
+        && (regs->CR_L(0) & CR0_IEPE)
+        && FACILITY_ENABLED( 130_INSTR_EXEC_PROT, regs )))
+    {
+        regs->TEA = (addr & STORAGE_KEY_PAGEMASK) | TEA_FETCH
+                  | TEA_PROT_IEP | regs->dat.stid;
+        regs->excarid = 0;
+        regs->opndrid = 0;
+        regs->program_interrupt( regs, PGM_PROTECTION_EXCEPTION );
+    }
+#endif
 
     /* Convert real address to absolute address */
     regs->dat.aaddr = aaddr = APPLY_PREFIXING (regs->dat.raddr, regs->PX);
@@ -2477,7 +2504,11 @@ int     ix = TLBIX(addr);               /* TLB index                 */
     }
 
     /* Check protection and set reference and change bits */
-    if (likely( acctype & ACC_READ ))
+    int read_access = ACC_READ;
+    if (!regs->dat.iep)
+        read_access |= ACCTYPE_INSTFETCH;
+
+    if (likely( acctype & (ACC_READ | ACCTYPE_INSTFETCH) ))
     {
         /* Program check if fetch protected location */
         if (unlikely(ARCH_DEP(is_fetch_protected) (addr, *regs->dat.storkey, akey, regs)))
@@ -2497,7 +2528,7 @@ int     ix = TLBIX(addr);               /* TLB index                 */
         regs->tlb.storkey[ix]    = regs->dat.storkey;
         regs->tlb.skey[ix]       = ARCH_DEP( get_storekey_by_ptr )( regs->dat.storkey ) & STORKEY_KEY;
         regs->tlb.fetchok[ix]    = (*regs->dat.storkey & STORKEY_FETCH) ? 0 : 1;
-        regs->tlb.acc[ix]        = ACC_READ;
+        regs->tlb.acc[ix]        = read_access;
         regs->tlb.main[ix]       = NEW_MAINADDR (regs, addr, apfra);
 
     }
@@ -2523,14 +2554,14 @@ int     ix = TLBIX(addr);               /* TLB index                 */
         regs->tlb.skey[ix]    = ARCH_DEP( get_storekey_by_ptr )( regs->dat.storkey ) & STORKEY_KEY;
         regs->tlb.fetchok[ix] = (*regs->dat.storkey & STORKEY_FETCH) ? 0 : 1;
         regs->tlb.acc[ix]     = (addr >= PSA_SIZE || regs->dat.pvtaddr)
-                              ? (ACC_READ | ACC_CHECK | acctype)
-                              :  ACC_READ;
+                              ? (read_access | ACC_CHECK | acctype)
+                              :  read_access;
         regs->tlb.main[ix]    = NEW_MAINADDR (regs, addr, apfra);
 
 #if defined( FEATURE_PER )
         if (EN_IC_PER_SA( regs ))
         {
-            regs->tlb.acc[ix] = ACC_READ;
+            regs->tlb.acc[ix] = read_access;
             if (1
                 && arn != USE_REAL_ADDR
 #if defined( FEATURE_PER2 )

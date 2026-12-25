@@ -2824,6 +2824,7 @@ int lddev_cmd (int, char **, char *);
 /* Functions in module machchk.c */
 int  ARCH_DEP( present_mck_interrupt ) (REGS *regs, U64 *mcic, U32 *xdmg, RADR *fsta);
 void machine_check_crwpend (void);
+const char* inject_machine_check( unsigned cpu, U64 mcic, U32 xdmg, U64 fsta );
 void build_attach_chrpt( DEVBLK *dev );
 void build_detach_chrpt( DEVBLK *dev );
 void build_chp_reset_chrpt( BYTE chpid, int solicited, int found );
@@ -3235,6 +3236,7 @@ DEF_INST( move_with_optional_specifications );
 
 #if defined( FEATURE_028_TOD_CLOCK_STEER_FACILITY )
 DEF_INST( perform_timing_facility_function );
+DEF_INST( perform_timing_facility_function_rrf );
 #endif
 
 #if defined( FEATURE_031_EXTRACT_CPU_TIME_FACILITY )

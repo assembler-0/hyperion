@@ -306,7 +306,8 @@ struct DAT
     BYTE   *storkey;        /* ->Storage key                         */
     U16     xcode;          /* Translation exception code            */
     u_int   pvtaddr:1,      /* 1=Private address space               */
-            protect:2;      /* 1=Page prot, 2=ALE prot               */
+            protect:2,      /* 1=Page prot, 2=ALE prot               */
+            iep:1;          /* Instruction-execution protection     */
 };
 typedef struct DAT  DAT;
 
@@ -362,6 +363,7 @@ typedef struct DAT  DAT;
 #define CR0_SEG_SZ_64K          0x00000000      /* ...64K segments            */
 #define CR0_SEG_SZ_1M           0x00100000      /* ...1M segments             */
 #define CR0_ASN_LX_REUS         0x00080000      /* ASN-and-LX-reuse control   */
+#define CR0_IEPE                0x00100000      /* Bit 43: IEP enablement      */
 #define CR0_AFP                 0x00040000      /* AFP register control       */
 #define CR0_VOP                 0x00020000      /* Vector control         390 */
 #define CR0_ASF                 0x00010000      /* AS function control    390 */
@@ -571,7 +573,7 @@ typedef struct DAT  DAT;
 #define ZSEGTAB_F       0x800           /* Fetch Protection      EDAT*/
 #define ZSEGTAB_FC      0x400           /* Format control        EDAT*/
 #define ZSEGTAB_P       0x200           /* Page protection bit       */
-#define ZSEGTAB_CO      0x100           /* Change-rec override   EDAT*/
+#define ZSEGTAB_IEP     0x100           /* Bit 55: STE format-1 IEP  */
 #define ZSEGTAB_I       0x020           /* Invalid segment           */
 #define ZSEGTAB_C       0x010           /* Common segment            */
 #define ZSEGTAB_TT      0x00C           /* Table type                */
@@ -584,7 +586,7 @@ typedef struct DAT  DAT;
 #define ZPGETAB_I       0x400           /* Invalid page              */
 #define ZPGETAB_P       0x200           /* Protected page            */
 #define ZPGETAB_ESVALID 0x100           /* Valid in expanded storage */
-#define ZPGETAB_CO      0x100           /* Change-rec override   EDAT*/
+#define ZPGETAB_IEP     0x100           /* Bit 55: PTE IEP           */
 #define ZPGETAB_ESREF   0x080           /* ES Referenced             */
 #define ZPGETAB_ESCHA   0x040           /* ES Changed                */
 #define ZPGETAB_ESLCK   0x020           /* ES Locked                 */
@@ -1073,6 +1075,7 @@ typedef struct PSA_900  PSA_900;
 #define TEA_SECADDR     0x80000000      /* Secondary addr (370,390)  */
 #define TEA_FETCH       0x800           /* Fetch exception        810*/
 #define TEA_STORE       0x400           /* Store exception        810*/
+#define TEA_PROT_IEP    0x084           /* Protection code 101       */
 #define TEA_PROT_A      0x008           /* Access-list prot (ESAME)  */
 #define TEA_PROT_AP     0x004           /* Access-list/page protected*/
 #define TEA_MVPG        0x004           /* MVPG exception (ESAME)    */

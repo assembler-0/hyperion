@@ -6919,7 +6919,7 @@ int pgmtrace_cmd( int argc, char* argv[], char* cmdline )
 
     /* Clear the ostailor settings flag if it's now inaccurate */
     if (sysblk.pgminttr != prev_sysblk_pgminttr)
-        sysblk.ostailor = 0;
+        sysblk.ostailor &= OSTAILOR_AFFINE;
 
     return 0;
 }
@@ -6974,7 +6974,7 @@ int ostailor_cmd( int argc, char* argv[], char* cmdline )
         if (!ostailor)
         {
             /* Is existing OSTAILOR value still valid? */
-            if (sysblk.ostailor)
+            if (sysblk.ostailor & ~OSTAILOR_AFFINE)
             {
                 /* Yes, verify that it's still accurate */
 
@@ -7023,8 +7023,13 @@ int ostailor_cmd( int argc, char* argv[], char* cmdline )
 
         if (!ostailor)
             MSGBUF( msgbuf, "Custom(0x%16.16"PRIX64")", sysblk.pgminttr );
+        else if (sysblk.ostailor == OSTAILOR_AFFINE && sysblk.pgminttr == OS_DEFAULT)
+            STRLCPY( msgbuf, "AFFINE" );
         else
             MSGBUF( msgbuf, "%s", ostailor );
+
+        if ((sysblk.ostailor & OSTAILOR_AFFINE) && strcmp( msgbuf, "AFFINE" ))
+            STRLCAT( msgbuf, "+AFFINE" );
 
         // "%-14s: %s"
         WRMSG( HHC02203, "I", argv[0], msgbuf );
@@ -7054,6 +7059,21 @@ int ostailor_cmd( int argc, char* argv[], char* cmdline )
     }
 
     nolrasoe = sysblk.nolrasoe;
+
+    if (CMD( ostailor, AFFINE, 6 ))
+    {
+        if (b_on)
+            sysblk.ostailor |= OSTAILOR_AFFINE;
+        else if (b_off)
+            sysblk.ostailor &= ~OSTAILOR_AFFINE;
+        else
+        {
+            sysblk.ostailor = OSTAILOR_AFFINE;
+            sysblk.pgminttr = OS_DEFAULT;
+            sysblk.nolrasoe = false;
+        }
+        return 0;
+    }
 
          if (CMD( ostailor, VM,      2 ))     { ost = OSTAILOR_VM;          mask = OS_VM;          }
     else if (CMD( ostailor, Z/VM,    4 ))     { ost = OSTAILOR_VM;          mask = OS_VM;          }
