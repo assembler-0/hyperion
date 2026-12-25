@@ -638,6 +638,7 @@ int i, rc = 0;                          /* Array subscript           */
     regs->instinvalid = 1;
 
     /* Clear interrupts */
+    regs->mck_inject_pending = false;
     SET_IC_INITIAL_MASK(regs);
     SET_IC_INITIAL_STATE(regs);
 

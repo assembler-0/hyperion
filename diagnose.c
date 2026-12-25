@@ -183,6 +183,64 @@ struct ipl_parameter_block {
 #define DIAG308_RC_OK        0x0001
 #define DIAG308_RC_NOCONFIG  0x0102
 
+/*-------------------------------------------------------------------*/
+/* DIAG X'288' watchdog state and helper thread.                     */
+/*-------------------------------------------------------------------*/
+static volatile time_t _wdt_expiry = 0;  /* 0 = not armed            */
+static TID            _wdt_tid    = 0;   /* Worker thread ID         */
+
+static void* _wdt_thread(void* arg)
+{
+    UNREFERENCED(arg);
+
+    LOG_THREAD_BEGIN("wdt_ipl");
+
+    while (1)
+    {
+        SLEEP(1);
+
+        if (_wdt_expiry == 0)
+            break;  /* cancelled */
+
+        if (time(NULL) >= _wdt_expiry)
+        {
+            char iplcmd[64];
+
+            _wdt_expiry = 0;
+
+            logmsg("DIAG X'288' watchdog timer expired\n");
+
+            panel_command("stopall");
+
+            while (1)
+            {
+                int i, all_stopped = 1;
+                OBTAIN_INTLOCK(NULL);
+                for (i = 0; i < sysblk.hicpu; i++)
+                {
+                    if (IS_CPU_ONLINE(i)
+                        && sysblk.regs[i]->cpustate != CPUSTATE_STOPPED)
+                    {
+                        all_stopped = 0;
+                        break;
+                    }
+                }
+                RELEASE_INTLOCK(NULL);
+                if (all_stopped) break;
+                SLEEP(1);
+            }
+
+            sprintf(iplcmd, "ipl %03X", sysblk.ipldev);
+            panel_command(iplcmd);
+            break;
+        }
+    }
+
+    _wdt_tid = 0;
+    LOG_THREAD_END("wdt_ipl");
+    return NULL;
+}
+
 #endif // COMPILE_THIS_ONLY_ONCE
 
 #ifndef STOP_CPUS_AND_IPL
@@ -345,14 +403,51 @@ U32   code;
         break;
 #endif
 
-#if 0
-    case 0x288;:
+    case 0x288:
     /*---------------------------------------------------------------*/
     /* Diagnose 288: Control Virtual Machine Time Bomb               */
+    /*                                                               */
+    /* Used by Linux watchdog (drivers/watchdog/diag288_wdt.c)       */
+    /* to set/change/cancel a watchdog timer.  On expiry the system  */
+    /* is restarted (IPL from the boot device).                      */
+    /*                                                               */
+    /* R1 even = function code (0=INIT, 1=CHANGE, 2=CANCEL)         */
+    /* R1 odd  = timeout in seconds                                  */
+    /* R3 even = action (0=LPAR restart, or CP cmd addr for VM)      */
+    /* R3 odd  = CP cmd length for VM, 0 for LPAR                    */
     /*---------------------------------------------------------------*/
-        regs->psw.cc = ARCH_DEP(vm_timebomb) (r1, r3, regs);
+    {
+        U32 func    = (U32)regs->GR(r1);
+        U32 timeout = (U32)regs->GR(r1 + 1);
+
+        switch (func) {
+        case 0:  /* WDT_FUNC_INIT  */
+        case 1:  /* WDT_FUNC_CHANGE */
+            if (timeout < 1)
+            {
+                ARCH_DEP(program_interrupt)(regs,
+                        PGM_SPECIFICATION_EXCEPTION);
+                break;
+            }
+            _wdt_expiry = time(NULL) + (time_t)timeout;
+            if (!_wdt_tid)
+                create_thread(&_wdt_tid, DETACHED,
+                        _wdt_thread, NULL, "wdt_ipl");
+            regs->psw.cc = 0;
+            break;
+
+        case 2:  /* WDT_FUNC_CANCEL */
+            _wdt_expiry = 0;
+            regs->psw.cc = 0;
+            break;
+
+        default:
+            ARCH_DEP(program_interrupt)(regs,
+                    PGM_SPECIFICATION_EXCEPTION);
+            break;
+        }
         break;
-#endif
+    }
 
 #ifdef FEATURE_EMULATE_VM
     case 0x000:
@@ -662,6 +757,22 @@ U32   code;
         default:
             ARCH_DEP(program_interrupt)(regs, PGM_SPECIFICATION_EXCEPTION);
         } /* end switch(r3) */
+        break;
+
+    case 0x318:
+    /*---------------------------------------------------------------*/
+    /* Diagnose 318: Set CP Name and Version Codes                   */
+    /*---------------------------------------------------------------*/
+        if (r3 != 0)
+        {
+            ARCH_DEP(program_interrupt)(regs, PGM_SPECIFICATION_EXCEPTION);
+            break;
+        }
+        /* CPNC = bits 56-63 of GR_P(r1), CPVC = bits 56-63 of GR_P(r1+1) */
+        regs->cpnc = (U8)(regs->GR_G(r1) >> 56);
+        regs->cpvc = (U8)(regs->GR_G(r1 + 1) >> 56);
+        regs->cpnc_valid = 1;
+        regs->psw.cc = 0;
         break;
 
 #ifdef FEATURE_HERCULES_DIAGCALLS

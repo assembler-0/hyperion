@@ -106,7 +106,9 @@
   #define SUPPRESS_128BIT_PRINTF_FORMAT_WARNING
   #define F_CPU_BITMAP        "%16.16"PRIX64
 #else
-  #error MAX_CPU_ENGS cannot exceed 128
+  typedef unsigned _BitInt( MAX_CPU_ENGS ) CPU_BITMAP;
+  #define SUPPRESS_128BIT_PRINTF_FORMAT_WARNING
+  #define F_CPU_BITMAP        "%16.16"PRIX64
 #endif
 
 /*-------------------------------------------------------------------*/
@@ -275,6 +277,12 @@ struct REGS {                           /* Processor registers       */
                 sigp_reset:1,           /* 1=SIGP cpu reset received */
                 sigp_ini_reset:1;       /* 1=SIGP initial cpu reset  */
 
+        /* Panel machine-check request, protected by intlock. */
+        U64     mck_inject_mcic;
+        U64     mck_inject_fsta;
+        U32     mck_inject_xdmg;
+        bool    mck_inject_pending;
+
         CACHE_ALIGN
         S64     tod_epoch;              /* TOD epoch for this CPU    */
         TOD     clkc;                   /* 0-7=Clock comparator epoch,
@@ -302,6 +310,19 @@ struct REGS {                           /* Processor registers       */
         U64     waittod;                /* Time of day last wait     */
         U64     waittime;               /* Wait time in interval     */
         U64     waittime_accumulated;   /* Wait time accumulated     */
+
+        /* CP Name/Version from DIAG 318 */
+        U8      cpnc;                   /* CP Name Code (0=reserved, 4=Linux, etc.) */
+        U8      cpvc;                   /* CP Version Code */
+        U8      cpnc_valid;             /* 1 if DIAG 318 was issued */
+
+        /* PTFF timing facility data */
+        U64     ptff_physical_clock;    /* Physical TOD clock */
+        S64     ptff_tod_offset;        /* TOD offset (guest vs host) */
+        S64     ptff_epoch_diff;        /* TOD epoch difference */
+        S16     ptff_leap_seconds;      /* Leap seconds */
+        S16     ptff_utc_offset;        /* UTC offset in minutes */
+        U64     ptff_avail_funcs;       /* Bitmask of available PTFF functions */
 
         CACHE_ALIGN
         DAT     dat;                    /* Fields for DAT use        */
@@ -368,6 +389,9 @@ struct REGS {                           /* Processor registers       */
         RADR    sie_xsl;                /* eXpanded Storage Limit    */
         RADR    sie_rcpo;               /* Ref and Change Preserv.   */
         RADR    sie_scao;               /* System Contol Area        */
+        RADR    sie_vrd;                /* Guest's vector registers
+                                           (host absolute address) or
+                                           0 if the host manages them*/
         S64     sie_epoch;              /* TOD offset in state desc. */
 #endif
         unsigned int

@@ -562,7 +562,7 @@ FT( Z900, Z900, NONE, 129_ZVECTOR )
 #endif
 
 #if defined(  FEATURE_130_INSTR_EXEC_PROT_FACILITY )
-FT( NONE, NONE, NONE, 130_INSTR_EXEC_PROT )
+FT( Z900, NONE, NONE, 130_INSTR_EXEC_PROT )
 #endif
 
 #if defined(  FEATURE_131_ENH_SUPP_ON_PROT_2_FACILITY )
@@ -598,7 +598,10 @@ FT( NONE, NONE, NONE, 138_CONFIG_ZARCH_MODE )
 FT( NONE, NONE, NONE, 139_MULTIPLE_EPOCH )
 #endif
 
-FT( NONE, NONE, NONE, 140_IBM_INTERNAL )
+#if defined(  FEATURE_140_EXT_LEN_SCCB_FACILITY )
+FT( Z900, Z900, NONE, 140_EXT_LEN_SCCB )
+#endif
+
 FT( NONE, NONE, NONE, 141_IBM_INTERNAL )
 
 #if defined(  FEATURE_142_ST_CPU_COUNTER_MULT_FACILITY )
@@ -1183,7 +1186,7 @@ FT2( NULL,      NULL,      136_UNDEFINED,              "Undefined" )
 FT2( NULL,      NULL,      137_UNDEFINED,              "Undefined" )
 FT2( NULL,      NULL,      138_CONFIG_ZARCH_MODE,      "CZAM Facility (Configuration-z/Architecture-Architectural-Mode)" )
 FT2( mod139,    NULL,      139_MULTIPLE_EPOCH,         "Multiple-Epoch Facility" )
-FT2( NULL,      NULL,      140_IBM_INTERNAL,           "Assigned to IBM internal use" )
+FT2( NULL,      NULL,      140_EXT_LEN_SCCB,           "Extended-Length-SCCB Facility" )
 FT2( NULL,      NULL,      141_IBM_INTERNAL,           "Assigned to IBM internal use" )
 FT2( mod142,    instr142,  142_ST_CPU_COUNTER_MULT,    "Store-CPU-Counter-Multiple Facility" )
 FT2( NULL,      NULL,      143_UNDEFINED,              "Undefined" )

@@ -2212,10 +2212,12 @@ int ipending_cmd(int argc, char *argv[], char *cmdline)
     }
 
     // "config mask "F_CPU_BITMAP" started mask "F_CPU_BITMAP" waiting mask "F_CPU_BITMAP
-    WRMSG( HHC00870, "I", sysblk.config_mask, sysblk.started_mask, sysblk.waiting_mask );
+    // NOTE: CPU_BITMAP may be a __uint128_t or a _BitInt; neither can be passed
+    // to a variadic function, so cast to U64 for display (low 64 engines).
+    WRMSG( HHC00870, "I", (U64) sysblk.config_mask, (U64) sysblk.started_mask, (U64) sysblk.waiting_mask );
 
     // "syncbc mask "F_CPU_BITMAP" %s"
-    WRMSG( HHC00871, "I", sysblk.sync_mask, sysblk.syncing ? "sync in progress" : "" );
+    WRMSG( HHC00871, "I", (U64) sysblk.sync_mask, sysblk.syncing ? "sync in progress" : "" );
 
     WRMSG( HHC00872, "I", test_lock(&sysblk.sigplock) ? "" : "not ");
     WRMSG( HHC00873, "I", test_lock(&sysblk.todlock) ? "" : "not ");
@@ -2339,6 +2341,75 @@ int ipending_cmd(int argc, char *argv[], char *cmdline)
                  );
     }
 
+    return 0;
+}
+
+/*-------------------------------------------------------------------*/
+/* mckinject command - development machine-check fault injection      */
+/*-------------------------------------------------------------------*/
+static bool mckinject_hex(const char* operand, U64 maximum, U64* result)
+{
+    char* end;
+    U64 value;
+
+    if (!isxdigit((unsigned char)operand[0]))
+        return false;
+    errno = 0;
+    value = strtoull(operand, &end, 16);
+    if (errno == ERANGE || *end || value > maximum)
+        return false;
+    *result = value;
+    return true;
+}
+
+int mckinject_cmd(int argc, char *argv[], char *cmdline)
+{
+    U64 cpu, mcic, xdmg = 0, fsta = 0;
+    const char* error;
+
+    UNREFERENCED(cmdline);
+
+    if (argc >= 3 && CMD(argv[1], crw, 3))
+    {
+        U32 reports[MAX_ARGS - 2];
+        int i;
+
+        for (i = 2; i < argc; ++i)
+        {
+            U64 word;
+            if (!mckinject_hex(argv[i], UINT32_MAX, &word) || word == 0)
+            {
+                WRMSG(HHC02205, "E", argv[i], "");
+                return -1;
+            }
+            reports[i - 2] = (U32)word;
+        }
+        if (queue_channel_report(reports, argc - 2) != 0)
+        {
+            WRMSG(HHC02219, "E", argv[0], "could not queue channel report words");
+            return -1;
+        }
+        for (i = 0; i < argc - 2; ++i)
+            LOGMSG("%s: queued CRW %08"PRIX32"\n", argv[0], reports[i]);
+        return 0;
+    }
+
+    if (argc < 4 || argc > 6 || !CMD(argv[1], raw, 3) ||
+        !mckinject_hex(argv[2], UINT_MAX, &cpu) ||
+        !mckinject_hex(argv[3], UINT64_MAX, &mcic) ||
+        (argc >= 5 && !mckinject_hex(argv[4], UINT32_MAX, &xdmg)) ||
+        (argc == 6 && !mckinject_hex(argv[5], UINT64_MAX, &fsta)))
+    {
+        WRMSG(HHC02299, "E", argv[0]);
+        return -1;
+    }
+    error = inject_machine_check((unsigned)cpu, mcic, (U32)xdmg, fsta);
+    if (error)
+    {
+        WRMSG(HHC02219, "E", argv[0], error);
+        return -1;
+    }
+    LOGMSG("%s: queued MCIC %016"PRIX64" on CPU %02X\n", argv[0], mcic, (unsigned)cpu);
     return 0;
 }
 

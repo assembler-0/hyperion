@@ -2480,12 +2480,7 @@ AC_ARG_ENABLE( multi-cpu,
                 AC_MSG_RESULT( [ERROR: 'multi-cpu' value must be > 0] )
                 hc_error=yes
             else
-              if test "${enableval}" -gt "$hc_cv_max_cpu_engines"; then
-                AC_MSG_RESULT( [ERROR: 'multi-cpu' value must be <= ${hc_cv_max_cpu_engines}] )
-                hc_error=yes
-              else
-                hc_cv_opt_num_cpu_engines=${enableval}
-              fi
+               	hc_cv_opt_num_cpu_engines=${enableval}
             fi
             ;;
         esac

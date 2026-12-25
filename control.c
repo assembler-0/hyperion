@@ -2173,6 +2173,10 @@ VADR    effective_addr2;                /* Effective address         */
 int     i, m, n;                        /* Integer work areas        */
 U32    *p1, *p2 = NULL;                 /* Mainstor pointers         */
 U16     updated = 0;                    /* Updated control regs      */
+#if defined( FEATURE_130_INSTR_EXEC_PROT_FACILITY )
+U32     previous_iepe = regs->CR_L(0) & CR0_IEPE;
+#endif
+
 
     RS( inst, regs, r1, r3, b2, effective_addr2 );
 
@@ -2229,6 +2233,11 @@ U16     updated = 0;                    /* Updated control regs      */
         regs->CR_L( (r1 + i) & 0xF ) = fetch_fw( p2 );
         updated |= BIT( (r1 + i) & 0xF );
     }
+
+#if defined( FEATURE_130_INSTR_EXEC_PROT_FACILITY )
+    if (previous_iepe != (regs->CR_L(0) & CR0_IEPE))
+        INVALIDATE_AIA( regs );
+#endif
 
     /* Actions based on updated control regs */
     SET_IC_MASK( regs );

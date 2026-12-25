@@ -29,7 +29,7 @@
 
 #include "hstdinc.h"
 
-// #define  STACK_DEBUG    // (#define to enable debugging messages)
+//#define  STACK_DEBUG    // (#define to enable debugging messages)
 
 #define _STACK_C_
 #define _HENGINE_DLL_
