@@ -2224,7 +2224,13 @@ struct SIE2BK
 
 /*1A0*/ FWORD  fld;                     /* Facility List Designation */
                                         /* --> STFLE bits for guest  */
-/*1A4*/ BYTE   resv1a4b[68];
+/*1A4*/ BYTE   resv1a4b[36];
+/*1C8*/ FWORD  ecd;                     /* Execution Controls 'D'    */
+
+#define SIE_ECD0        ecd[0]          /* Exec. Controls 'D' Byte 0 */
+#define SIE_ECD0_HRM    0x20            /* Host Register Management  */
+
+/*1CC*/ BYTE   resv1ccb[28];
 /*1E8*/ DBLWRD itdba;                   /* Interception TDB address  */
 /*1F0*/ BYTE   resv1f0b[8];
 /*1F8*/ DBLWRD vrd;                     /* Vector Regs. Designation  */
@@ -2321,6 +2327,8 @@ CASSERT( sizeof( SIE2BK ) == 512, esa390_h );
 #define SIE_VI_WHY_DRFNI 0x1001    /* DRF requested but not installed */
 #define SIE_VI_WHY_PRALE 0x1002    /* Alerting enabled for preferred
                                       non-DRF guest                  */
+#define SIE_VI_WHY_VRADR 0x1310    /* Vector register designation at an
+                                      invalid host address           */
 #define SIE_VI_WHY_AZNNI 0x1005    /* Zone identified by AZN is not
                                       installed                      */
 #define SIE_VI_WHY_AZNNZ 0x1006    /* Nonzero AZN for non-RRF/DRF guest

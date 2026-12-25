@@ -401,6 +401,9 @@ struct REGS {                           /* Processor registers       */
         RADR    sie_xsl;                /* eXpanded Storage Limit    */
         RADR    sie_rcpo;               /* Ref and Change Preserv.   */
         RADR    sie_scao;               /* System Control Area       */
+        RADR    sie_vrd;                /* Guest's vector registers
+                                           (host absolute address) or
+                                           0 if the host manages them*/
         S64     sie_epoch;              /* TOD offset in state desc. */
 #endif
         unsigned int

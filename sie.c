@@ -603,6 +603,37 @@ int     i;                              /* (work)                    */
         return;
     }
 
+    /* The guest's vector registers are in the storage designated for them
+       unless the host manages them itself, which leaves them in the CPU.
+       (SIEBK SIEGVRD and SIEECHRM, Linux gvrd and ECD_HOSTREGMGMT)
+    */
+    GUESTREGS->sie_vrd = 0;
+
+#if defined( FEATURE_129_ZVECTOR_FACILITY ) && defined( FEATURE_001_ZARCH_INSTALLED_FACILITY )
+    if (1
+        &&  (STATEBK->SIE_EC1  & SIE_EC1_VEC)
+        && !(STATEBK->SIE_ECD0 & SIE_ECD0_HRM)
+    )
+    {
+        RADR vrd;
+        FETCH_DW( vrd, STATEBK->vrd );
+        vrd &= ~0x1FFULL;
+
+        if (vrd)
+        {
+            vrd = apply_host_prefixing( regs, vrd );
+
+            if (vrd > regs->mainlim)
+            {
+                SIE_SET_VI( SIE_VI_WHO_CPU, SIE_VI_WHEN_SIENT, SIE_VI_WHY_VRADR, GUESTREGS );
+                STATEBK->c = SIE_C_VALIDITY;
+                return;
+            }
+            GUESTREGS->sie_vrd = vrd;
+        }
+    }
+#endif
+
     /* Validate MSO */
     if (GUESTREGS->sie_mso)
     {
@@ -718,6 +749,23 @@ int     i;                              /* (work)                    */
     memcpy( GUESTREGS->vfp, regs->vfp, 32 * sizeof( regs->vfp[0] ));
 #if defined( FEATURE_BINARY_FLOATING_POINT )
     GUESTREGS->fpc =  regs->fpc;
+#endif
+
+#if defined( FEATURE_129_ZVECTOR_FACILITY )
+    /* The floating-point registers, which are the left halves of the first
+       sixteen vector registers, are the guest's in the CPU already.
+    */
+    if (GUESTREGS->sie_vrd)
+    {
+        BYTE* area = regs->mainstor + GUESTREGS->sie_vrd;
+
+        for (n=0; n < 32; n++)
+        {
+            if (n >= 16)
+                FETCH_DW( GUESTREGS->VR_D( n, 0 ), area + (n * 16) );
+            FETCH_DW( GUESTREGS->VR_D( n, 1 ), area + (n * 16) + 8 );
+        }
+    }
 #endif
 
     /* Load GR14 and GR15 */
@@ -1647,6 +1695,26 @@ void ARCH_DEP( sie_exit )( REGS* regs, int icode )
     /* Update the appropriate host registers */
     memcpy( regs->gr,  GUESTREGS->gr,  14 * sizeof( regs->gr [0] ));
     memcpy( regs->ar,  GUESTREGS->ar,  16 * sizeof( regs->ar [0] ));
+#if defined( FEATURE_129_ZVECTOR_FACILITY )
+    /* Put the guest's vector registers back where they came from. The host
+       keeps its own but for the floating-point registers.
+    */
+    if (GUESTREGS->sie_vrd)
+    {
+        BYTE* area = regs->mainstor + GUESTREGS->sie_vrd;
+
+        for (n=0; n < 32; n++)
+        {
+            STORE_DW( area + (n * 16),     GUESTREGS->VR_D( n, 0 ));
+            STORE_DW( area + (n * 16) + 8, GUESTREGS->VR_D( n, 1 ));
+        }
+        for (n=0; n < 16; n++)
+            regs->FPR_L( n ) = GUESTREGS->FPR_L( n );
+
+        ARCH_DEP( or_storage_key )( GUESTREGS->sie_vrd, (STORKEY_REF | STORKEY_CHANGE) );
+    }
+    else
+#endif
     memcpy( regs->vfp, GUESTREGS->vfp, 32 * sizeof( regs->vfp[0] ));
 #if defined( FEATURE_BINARY_FLOATING_POINT )
     regs->fpc = GUESTREGS->fpc;
