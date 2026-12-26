@@ -32,9 +32,6 @@
 #ifndef _MACHCHK_C
 #define _MACHCHK_C
 
-/* Bits 10-11 of the MSS extension's 16-bit reporting-source ID. */
-#define CRW_RSID_SSID_SHIFT 4
-
 /*-------------------------------------------------------------------*/
 /* Build a Channel Path Reset Channel Report                         */
 /*-------------------------------------------------------------------*/
@@ -100,7 +97,7 @@ int devlock_obtained;
             | CRW_RSC_SUBCH
             | CRW_AR
             | CRW_ERC_ALERT
-            | (ssid << CRW_RSID_SSID_SHIFT)
+            | (ssid << 8)
             ;
 
     /* Queue the Channel Report(s) */
@@ -144,7 +141,7 @@ int devlock_obtained;
             | CRW_RSC_SUBCH
             | CRW_AR
             | CRW_ERC_ALERT
-            | (ssid << CRW_RSID_SSID_SHIFT)
+            | (ssid << 8)
             ;
 
     /* Queue the Channel Report */
@@ -159,17 +156,16 @@ int queue_channel_report( U32* crwarray, U32 crwcount )
 {
     OBTAIN_CRWLOCK();
 
-    const U64 required = (U64)sysblk.crwcount + crwcount;
-    if (required > sysblk.crwalloc)
+    if ((sysblk.crwcount + crwcount) > sysblk.crwalloc)
     {
-        U32* newarray = NULL;
-        if (required <= UINT32_MAX && required <= SIZE_MAX / sizeof(U32))
-            newarray = malloc((size_t)required * sizeof(U32));
+        /* Allocate larger queue */
+        U32   newalloc  = sysblk.crwalloc + crwcount;
+        U32*  newarray  = malloc( newalloc * sizeof(U32));
 
         if (!newarray)
         {
-            /* Set overflow only when there is still a pending CRW. */
-            if (sysblk.crwindex < sysblk.crwcount)
+            /* Set overflow in last CRW */
+            if (sysblk.crwarray)
                 *(sysblk.crwarray + sysblk.crwcount - 1) |= CRW_OFLOW;
             RELEASE_CRWLOCK();
             return -1;
@@ -184,7 +180,7 @@ int queue_channel_report( U32* crwarray, U32 crwcount )
 
         /* Start using new queue */
         sysblk.crwarray = newarray;
-        sysblk.crwalloc = (U32)required;
+        sysblk.crwalloc = newalloc;
     }
 
     /* Add the new CRWs to the queue */
@@ -214,38 +210,6 @@ void machine_check_crwpend()
         RELEASE_INTLOCK(NULL);
 
 } /* end function machine_check_crwpend */
-
-
-/*-------------------------------------------------------------------*/
-/* Queue a raw machine-check request for the CPU interrupt loop.     */
-/*-------------------------------------------------------------------*/
-const char* inject_machine_check( unsigned cpu, U64 mcic, U32 xdmg, U64 fsta )
-{
-    const char* error = NULL;
-
-    OBTAIN_INTLOCK(NULL);
-    if (cpu >= (unsigned)sysblk.maxcpu || !IS_CPU_ONLINE(cpu))
-        error = "target CPU is offline";
-    else
-    {
-        REGS* regs = sysblk.regs[cpu];
-        if (regs->cpustate != CPUSTATE_STARTED || regs->arch_mode != ARCH_900_IDX)
-            error = "target CPU must be started in z/Architecture mode";
-        else if (regs->mck_inject_pending)
-            error = "target CPU already has an injection pending";
-        else
-        {
-            regs->mck_inject_mcic = mcic;
-            regs->mck_inject_xdmg = xdmg;
-            regs->mck_inject_fsta = fsta;
-            regs->mck_inject_pending = true;
-            ON_IC_INTERRUPT(regs);
-            WAKEUP_CPU(regs);
-        }
-    }
-    RELEASE_INTLOCK(NULL);
-    return error;
-}
 
 
 /*-------------------------------------------------------------------*/
@@ -291,7 +255,8 @@ U32 crw = 0;
 /* Return code:                                                      */
 /*      0=No machine check, 1=Machine check presented                */
 /*                                                                   */
-/* Present an architectural channel report or a panel diagnostic.    */
+/* Generic machine check function.  At the moment the only           */
+/* supported machine check is the channel report.                    */
 /*                                                                   */
 /* This routine must be called with the sysblk.intlock held          */
 /*-------------------------------------------------------------------*/
@@ -303,17 +268,6 @@ int rc = 0;
     UNREFERENCED_370(mcic);
     UNREFERENCED_370(xdmg);
     UNREFERENCED_370(fsta);
-
-#if defined(FEATURE_001_ZARCH_INSTALLED_FACILITY)
-    if (regs->mck_inject_pending)
-    {
-        *mcic = regs->mck_inject_mcic;
-        *xdmg = regs->mck_inject_xdmg;
-        *fsta = regs->mck_inject_fsta;
-        regs->mck_inject_pending = false;
-        return 1;
-    }
-#endif
 
 #ifdef FEATURE_CHANNEL_SUBSYSTEM
     /* If there is a crw pending and we are enabled for the channel

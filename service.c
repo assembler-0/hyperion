@@ -1634,10 +1634,6 @@ SCCB_CHSET_INFO* sccbchp;               /* -> SCCB channel path info */
 
 SCCB_CSI_INFO*  sccbcsi;                /* -> SCCB channel subsys inf*/
 U16             offset;                 /* Offset from start of SCCB */
-U64             sccb_page;              /* Key page within the SCCB  */
-U32             scp_required;           /* SCP info length required  */
-U16             scp_cpuoff;             /* SCP info CPU array offset */
-int             scp_els;                /* Extended-length SCCB      */
 
 #if defined( FEATURE_CHANNEL_SUBSYSTEM )
 DEVBLK*         dev;                    /* Used to find CHPIDs       */
@@ -1711,6 +1707,9 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
     /* Load SCCB length from header */
     FETCH_HW( sccblen, sccb->length  );
 
+    /* Set the main storage reference bit */
+    ARCH_DEP( or_storage_key )( sccb_absolute_addr, STORKEY_REF );
+
     /* Specification Exception if SCCB size less than 8 */
     if (sccblen < sizeof( SCCB_HEADER ))
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
@@ -1723,22 +1722,14 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
 
         if (0
             || sccb_first_byte < PSA_SIZE
-            || sccb_last_byte >= 0x80000000
-            /* Any overlap with the prefix area, not only the ends:
-               an extended-length SCCB may span several pages.      */
-            || (sccb_first_byte < (regs->PX + PSA_SIZE) && sccb_last_byte >= regs->PX)
+            || sccb_last_byte > 0x80000000
+            || (sccb_first_byte >= regs->PX && sccb_first_byte < (regs->PX + PSA_SIZE))
+            || (sccb_last_byte  >= regs->PX && sccb_last_byte  < (regs->PX + PSA_SIZE))
         )
             ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
         if (sccb_last_byte > regs->mainlim)
             ARCH_DEP( program_interrupt )( regs, PGM_ADDRESSING_EXCEPTION );
-
-        /* Set the main storage reference bit in every key page the
-           SCCB occupies, now that the whole SCCB is known to exist */
-        for (sccb_page = sccb_first_byte & STORAGE_KEY_PAGEMASK;
-             sccb_page <= sccb_last_byte;
-             sccb_page += STORAGE_KEY_PAGESIZE)
-            ARCH_DEP( or_storage_key )( (RADR) sccb_page, STORKEY_REF );
     }
 
     /* Obtain lock if immediate response is not requested */
@@ -1788,56 +1779,31 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
 
     read_scpinfo:
 
-        /* The extended-length-SCCB facility (bit 140) lets this
-           command use an SCCB that crosses a page boundary, extends
-           the fixed part to 144 bytes, and, when the variable-length
-           response bit is set, reports the length required in an
-           SCCB that is too short (QEMU hw/s390x/sclp.c, Linux
-           sclp_early_read_info).                                    */
-        scp_els = FACILITY_ENABLED( 140_EXT_LEN_SCCB, regs ) ? 1 : 0;
-        scp_cpuoff = scp_els ? SCCB_SCP_INFO_ELS_CPU_OFFSET
-                             : (U16) SCCB_SCP_INFO_CPU_OFFSET;
-        scp_required = scp_cpuoff
-                     + (U32) sizeof( SCCB_CPU_INFO ) * sysblk.maxcpu
-#if defined( FEATURE_MPF_INFO )
-                     + (U32) sizeof( SCCB_MPF_INFO ) * (sysblk.maxcpu - 1)
-#endif
-                     ;
+        /* Set the main storage change bit */
+        ARCH_DEP( or_storage_key )( sccb_absolute_addr, STORKEY_CHANGE );
 
-        /* Set the main storage change bit in every key page the SCCB
-           occupies: the response code is stored even on error       */
-        for (sccb_page = sccb_absolute_addr & STORAGE_KEY_PAGEMASK;
-             sccb_page <= (U64) sccb_absolute_addr + sccblen - 1;
-             sccb_page += STORAGE_KEY_PAGESIZE)
-            ARCH_DEP( or_storage_key )( (RADR) sccb_page, STORKEY_CHANGE );
-
-        /* Set response code X'0100' if SCCB crosses a page boundary
-           and the extended-length-SCCB facility is not installed   */
-        if (!scp_els
-            && (sccb_absolute_addr & STORAGE_KEY_PAGEMASK) !=
-               ((sccb_absolute_addr + sccblen - 1) & STORAGE_KEY_PAGEMASK))
+        /* Set response code X'0100' if SCCB crosses a page boundary */
+        if ((sccb_absolute_addr & STORAGE_KEY_PAGEMASK) !=
+           ((sccb_absolute_addr + sccblen - 1) & STORAGE_KEY_PAGEMASK))
         {
             sccb->reas = SCCB_REAS_NOT_PGBNDRY;
             sccb->resp = SCCB_RESP_BLOCK_ERROR;
             break;
         }
 
-        /* Set response code X'0300' if SCCB length is insufficient to
-           contain the SCP info, the CPU array and the MPF array. With
-           the facility and a variable-length request, store the
-           length required so the program can retry with it.        */
-        if (sccblen < scp_required)
+        /* Set response code X'0300' if SCCB length
+           is insufficient to contain SCP info */
+        if ( sccblen < sizeof( SCCB_HEADER ) + sizeof( SCCB_SCP_INFO )
+                + (sizeof( SCCB_CPU_INFO ) * sysblk.maxcpu))
         {
-            if (scp_els && (sccb->type & SCCB_TYPE_VARIABLE))
-                STORE_HW( sccb->length, (U16) scp_required );
             sccb->reas = SCCB_REAS_TOO_SHORT;
             sccb->resp = SCCB_RESP_BLOCK_ERROR;
             break;
         }
 
-        /* Clear the whole fixed part following the SCCB header */
+        /* Point to SCCB data area following SCCB header */
         sccbscp = (SCCB_SCP_INFO*)(sccb+1);
-        memset( sccbscp, 0, scp_cpuoff - sizeof( SCCB_HEADER ));
+        memset( sccbscp, 0, sizeof( SCCB_SCP_INFO ));
 
         /* Set main storage size in SCCB...
          *
@@ -1892,7 +1858,7 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
 #endif
         /* Set CPU array count and offset in SCCB */
         STORE_HW( sccbscp->numcpu, sysblk.maxcpu );
-        offset = scp_cpuoff;
+        offset = sizeof( SCCB_HEADER ) + sizeof( SCCB_SCP_INFO );
         STORE_HW( sccbscp->offcpu, offset );
 
 #if defined( FEATURE_MPF_INFO )
@@ -1906,7 +1872,7 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
         STORE_HW( sccbscp->numhsa, 0 );
 
 #if defined( FEATURE_MPF_INFO )
-        offset += (U16)(sizeof( SCCB_MPF_INFO ) * (sysblk.maxcpu - 1));
+        offset += (U16)sizeof( SCCB_MPF_INFO ) * sysblk.maxcpu-1;
 #endif
         STORE_HW( sccbscp->offhsa, offset );
 
@@ -1944,7 +1910,7 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
 #endif
 
         /* Build the CPU information array after the SCP info */
-        sccbcpu = (SCCB_CPU_INFO*)((BYTE*)sccb + scp_cpuoff);
+        sccbcpu = (SCCB_CPU_INFO*)(sccbscp+1);
 
         for (i=0; i < sysblk.maxcpu; i++, sccbcpu++)
         {

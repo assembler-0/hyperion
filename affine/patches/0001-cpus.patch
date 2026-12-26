@@ -1,0 +1,56 @@
+Allow more than 128 CPUs
+
+
+diff --git a/configure b/configure
+index 6a75fb3e..d500b03a 100755
+--- a/configure
++++ b/configure
+@@ -20967,13 +20967,7 @@ if test "${enable_multi_cpu+set}" = set; then :
+ $as_echo "ERROR: 'multi-cpu' value must be > 0 " >&6; }
+                 hc_error=yes
+             else
+-              if test "${enableval}" -gt "$hc_cv_max_cpu_engines"; then
+-                { $as_echo "$as_me:${as_lineno-$LINENO}: result: ERROR: 'multi-cpu' value must be <= ${hc_cv_max_cpu_engines} " >&5
+-$as_echo "ERROR: 'multi-cpu' value must be <= ${hc_cv_max_cpu_engines} " >&6; }
+-                hc_error=yes
+-              else
+-                hc_cv_opt_num_cpu_engines=${enableval}
+-              fi
++              hc_cv_opt_num_cpu_engines=${enableval}
+             fi
+             ;;
+         esac
+diff --git a/configure.ac b/configure.ac
+index 21a9609f..260e6106 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -2481,12 +2481,7 @@ AC_ARG_ENABLE( multi-cpu,
+                 AC_MSG_RESULT( [ERROR: 'multi-cpu' value must be > 0] )
+                 hc_error=yes
+             else
+-              if test "${enableval}" -gt "$hc_cv_max_cpu_engines"; then
+-                AC_MSG_RESULT( [ERROR: 'multi-cpu' value must be <= ${hc_cv_max_cpu_engines}] )
+-                hc_error=yes
+-              else
+-                hc_cv_opt_num_cpu_engines=${enableval}
+-              fi
++               	hc_cv_opt_num_cpu_engines=${enableval}
+             fi
+             ;;
+         esac
+diff --git a/hstructs.h b/hstructs.h
+index c14b61c5..ef0d6bfb 100644
+--- a/hstructs.h
++++ b/hstructs.h
+@@ -111,7 +111,10 @@
+     #define F_CPU_BITMAP        "%016"PRIx64 "%016"PRIx64
+     #define F_CPU_BITARG(X)     (U64)((X) >> 64), (U64)(X)
+ #else
+-  #error MAX_CPU_ENGS cannot exceed 128
++  typedef unsigned _BitInt( MAX_CPU_ENGS ) CPU_BITMAP;
++  /* Only the first 64 engines are shown. */
++  #define F_CPU_BITMAP        "%16.16"PRIX64
++  #define F_CPU_BITARG(X)     (U64)(X)
+ #endif
+ 
+ /*-------------------------------------------------------------------*/

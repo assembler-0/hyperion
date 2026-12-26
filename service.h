@@ -164,15 +164,6 @@ typedef struct _SCCB_SCP_INFO
 }
 SCCB_SCP_INFO;
 
-/* Offset of the CPU information array in a READ SCP INFO response.
-   Without the extended-length-SCCB facility (bit 140) the array
-   follows the 128-byte fixed part. With it the fixed part is 144
-   bytes (bytes 128-143 carry further characteristics), and the
-   program must locate the array through offcpu (Linux
-   struct read_info_sccb, QEMU ReadInfo).                           */
-#define SCCB_SCP_INFO_CPU_OFFSET      (sizeof( SCCB_HEADER ) + sizeof( SCCB_SCP_INFO ))
-#define SCCB_SCP_INFO_ELS_CPU_OFFSET  144
-
 /* Bit definitions for installed facilities */
 #define SCCB_IFM0_CHANNEL_PATH_INFORMATION              0x80
 #define SCCB_IFM0_CHANNEL_PATH_SUBSYSTEM_COMMAND        0x40

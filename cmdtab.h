@@ -784,20 +784,6 @@
   "real machine.\n"
 
 #define ipending_cmd_desc       "Display pending interrupts"
-#define mckinject_cmd_desc      "Inject a diagnostic machine check"
-#define mckinject_cmd_help      \
-                                \
-  "Enable with 'cmdlvl +debug' at the Hercules panel.\n"                       \
-  "\n"                                                                     \
-  "  mckinject crw <word> [word ...]\n"                                       \
-  "      Queue hexadecimal Channel Report Words together. Normal guest\n"    \
-  "      interruption masks govern notification. STCRW reads the words.\n"    \
-  "\n"                                                                     \
-  "  mckinject raw <cpu> <mcic> [xdmg] [fsta]\n"                              \
-  "      Inject on a running z/Architecture CPU. The CPU address is hex,\n"  \
-  "      as in the CPU command. The remaining fields are hex, with omitted\n" \
-  "      values defaulting to zero. Delivery uses the machine-check vector\n" \
-  "      regardless of guest masks and does not simulate physical damage.\n"
 #define ipl_cmd_desc            "IPL from device or file"
 #define ipl_cmd_help            \
                                 \
@@ -1173,7 +1159,7 @@
 #define ostailor_cmd_desc       "Tailor trace information for specific OS"
 #define ostailor_cmd_help       \
                                 \
-  "Format: \"ostailor [affine|quiet|os/390|z/os|vm|vse|z/vse|linux|opensolaris|null]\".\n"  \
+  "Format: \"ostailor [quiet|os/390|z/os|vm|vse|z/vse|linux|opensolaris|null]\".\n"  \
   "Specifies the intended operating system. The effect is to reduce\n"          \
   "control panel message traffic by selectively suppressing program\n"          \
   "check trace messages which are considered normal in the specified\n"         \
@@ -2193,7 +2179,6 @@ COMMAND( "k",                       k_cmd,                  SYSCMDNOPER,        
 COMMAND( "loadcore",                loadcore_cmd,           SYSCMDNOPER,        loadcore_cmd_desc,      loadcore_cmd_help   )
 COMMAND( "loadtext",                loadtext_cmd,           SYSCMDNOPER,        loadtext_cmd_desc,      loadtext_cmd_help   )
 COMMAND( "maxcpu",                  maxcpu_cmd,             SYSCMDNOPER,        maxcpu_cmd_desc,        NULL                )
-COMMAND( "mckinject",               mckinject_cmd,          SYSDEBUG|SYSNDIAG8, mckinject_cmd_desc,     mckinject_cmd_help   )
 
 COMMAND( "loadtape",                mount_cmd,              SYSCMDNOPER,        loadtape_cmd_desc,      NULL                )
 COMMAND( "unload",                  unmount_cmd,            SYSCMDNOPER,        unload_cmd_desc,        NULL                )

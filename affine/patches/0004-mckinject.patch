@@ -1,0 +1,307 @@
+mckinject: inject machine checks from the panel
+
+
+diff --git a/cmdtab.h b/cmdtab.h
+index 324cd79a..b4dc74f4 100644
+--- a/cmdtab.h
++++ b/cmdtab.h
+@@ -784,6 +784,20 @@
+   "real machine.\n"
+ 
+ #define ipending_cmd_desc       "Display pending interrupts"
++#define mckinject_cmd_desc      "Inject a diagnostic machine check"
++#define mckinject_cmd_help      \
++                                \
++  "Enable with 'cmdlvl +debug' at the Hercules panel.\n"                       \
++  "\n"                                                                     \
++  "  mckinject crw <word> [word ...]\n"                                       \
++  "      Queue hexadecimal Channel Report Words together. Normal guest\n"    \
++  "      interruption masks govern notification. STCRW reads the words.\n"    \
++  "\n"                                                                     \
++  "  mckinject raw <cpu> <mcic> [xdmg] [fsta]\n"                              \
++  "      Inject on a running z/Architecture CPU. The CPU address is hex,\n"  \
++  "      as in the CPU command. The remaining fields are hex, with omitted\n" \
++  "      values defaulting to zero. Delivery uses the machine-check vector\n" \
++  "      regardless of guest masks and does not simulate physical damage.\n"
+ #define ipl_cmd_desc            "IPL from device or file"
+ #define ipl_cmd_help            \
+                                 \
+@@ -2179,6 +2193,7 @@ COMMAND( "k",                       k_cmd,                  SYSCMDNOPER,
+ COMMAND( "loadcore",                loadcore_cmd,           SYSCMDNOPER,        loadcore_cmd_desc,      loadcore_cmd_help   )
+ COMMAND( "loadtext",                loadtext_cmd,           SYSCMDNOPER,        loadtext_cmd_desc,      loadtext_cmd_help   )
+ COMMAND( "maxcpu",                  maxcpu_cmd,             SYSCMDNOPER,        maxcpu_cmd_desc,        NULL                )
++COMMAND( "mckinject",               mckinject_cmd,          SYSDEBUG|SYSNDIAG8, mckinject_cmd_desc,     mckinject_cmd_help   )
+ 
+ COMMAND( "loadtape",                mount_cmd,              SYSCMDNOPER,        loadtape_cmd_desc,      NULL                )
+ COMMAND( "unload",                  unmount_cmd,            SYSCMDNOPER,        unload_cmd_desc,        NULL                )
+diff --git a/cpu.c b/cpu.c
+index 37c3d8cc..bf2aa19a 100644
+--- a/cpu.c
++++ b/cpu.c
+@@ -1712,7 +1712,7 @@ void (ATTR_REGPARM(1) ARCH_DEP(process_interrupt))(REGS *regs)
+     if (likely(regs->cpustate == CPUSTATE_STARTED))
+     {
+         /* Process machine check interrupt */
+-        if ( OPEN_IC_MCKPENDING(regs) )
++        if ( regs->mck_inject_pending || OPEN_IC_MCKPENDING(regs) )
+         {
+             PERFORM_SERIALIZATION (regs);
+             PERFORM_CHKPT_SYNC (regs);
+diff --git a/hscemode.c b/hscemode.c
+index d7788ed4..91289cdc 100644
+--- a/hscemode.c
++++ b/hscemode.c
+@@ -2394,6 +2394,80 @@ int ipending_cmd(int argc, char *argv[], char *cmdline)
+     return 0;
+ }
+ 
++/*-------------------------------------------------------------------*/
++/* mckinject command - development machine-check fault injection      */
++/*-------------------------------------------------------------------*/
++static bool mckinject_hex(const char* operand, U64 maximum, U64* result)
++{
++    char* end;
++    U64 value;
++
++    if (!isxdigit((unsigned char)operand[0]))
++        return false;
++    errno = 0;
++    value = strtoull(operand, &end, 16);
++    if (errno == ERANGE || *end || value > maximum)
++        return false;
++    *result = value;
++    return true;
++}
++
++int mckinject_cmd(int argc, char *argv[], char *cmdline)
++{
++    U64 cpu, mcic, xdmg = 0, fsta = 0;
++    const char* error;
++
++    UNREFERENCED(cmdline);
++
++    if (argc >= 3 && CMD(argv[1], crw, 3))
++    {
++        U32 reports[MAX_ARGS - 2];
++        int i;
++
++        for (i = 2; i < argc; ++i)
++        {
++            U64 word;
++            if (!mckinject_hex(argv[i], UINT32_MAX, &word) || word == 0)
++            {
++                WRMSG(HHC02205, "E", argv[i], "");
++                return -1;
++            }
++            reports[i - 2] = (U32)word;
++        }
++        if (queue_channel_report(reports, argc - 2) != 0)
++        {
++            WRMSG(HHC02219, "E", argv[0], "could not queue channel report words");
++            return -1;
++        }
++        for (i = 0; i < argc - 2; ++i)
++            LOGMSG("%s: queued CRW %08"PRIX32"\n", argv[0], reports[i]);
++        return 0;
++    }
++
++    if (argc < 4 || argc > 6 || !CMD(argv[1], raw, 3) ||
++        !mckinject_hex(argv[2], UINT_MAX, &cpu) ||
++        !mckinject_hex(argv[3], UINT64_MAX, &mcic) ||
++        (argc >= 5 && !mckinject_hex(argv[4], UINT32_MAX, &xdmg)) ||
++        (argc == 6 && !mckinject_hex(argv[5], UINT64_MAX, &fsta)))
++    {
++        WRMSG(HHC02299, "E", argv[0]);
++        return -1;
++    }
++    error = inject_machine_check((unsigned)cpu, mcic, (U32)xdmg, fsta);
++    if (error)
++    {
++        WRMSG(HHC02219, "E", argv[0], error);
++        return -1;
++    }
++    LOGMSG("%s: queued MCIC %016"PRIX64" on CPU %02X\n", argv[0], mcic, (unsigned)cpu);
++    return 0;
++}
++
++#if defined( SUPPRESS_128BIT_PRINTF_FORMAT_WARNING )
++POP_GCC_WARNINGS()
++#endif
++
++
+ /*-------------------------------------------------------------------*/
+ /* bear command - display or alter BEAR register                     */
+ /*-------------------------------------------------------------------*/
+diff --git a/hstructs.h b/hstructs.h
+index ef0d6bfb..11f687ad 100644
+--- a/hstructs.h
++++ b/hstructs.h
+@@ -284,6 +284,12 @@ struct REGS {                           /* Processor registers       */
+                 sigp_reset:1,           /* 1=SIGP cpu reset received */
+                 sigp_ini_reset:1;       /* 1=SIGP initial cpu reset  */
+ 
++        /* Panel machine-check request, protected by intlock. */
++        U64     mck_inject_mcic;
++        U64     mck_inject_fsta;
++        U32     mck_inject_xdmg;
++        bool    mck_inject_pending;
++
+         CACHE_ALIGN
+         S64     tod_epoch;              /* TOD epoch for this CPU    */
+         TOD     clkc;                   /* 0-7=Clock comparator epoch,
+diff --git a/ipl.c b/ipl.c
+index 0aec579e..9ea411da 100644
+--- a/ipl.c
++++ b/ipl.c
+@@ -670,6 +670,7 @@ int i, rc = 0;                          /* Array subscript           */
+     regs->instinvalid = 1;
+ 
+     /* Clear interrupts */
++    regs->mck_inject_pending = false;
+     SET_IC_INITIAL_MASK(regs);
+     SET_IC_INITIAL_STATE(regs);
+ 
+diff --git a/machchk.c b/machchk.c
+index 8b6fd507..b8f522eb 100644
+--- a/machchk.c
++++ b/machchk.c
+@@ -32,6 +32,9 @@
+ #ifndef _MACHCHK_C
+ #define _MACHCHK_C
+ 
++/* Bits 10-11 of the MSS extension's 16-bit reporting-source ID. */
++#define CRW_RSID_SSID_SHIFT 4
++
+ /*-------------------------------------------------------------------*/
+ /* Build a Channel Path Reset Channel Report                         */
+ /*-------------------------------------------------------------------*/
+@@ -97,7 +100,7 @@ int devlock_obtained;
+             | CRW_RSC_SUBCH
+             | CRW_AR
+             | CRW_ERC_ALERT
+-            | (ssid << 8)
++            | (ssid << CRW_RSID_SSID_SHIFT)
+             ;
+ 
+     /* Queue the Channel Report(s) */
+@@ -141,7 +144,7 @@ int devlock_obtained;
+             | CRW_RSC_SUBCH
+             | CRW_AR
+             | CRW_ERC_ALERT
+-            | (ssid << 8)
++            | (ssid << CRW_RSID_SSID_SHIFT)
+             ;
+ 
+     /* Queue the Channel Report */
+@@ -156,16 +159,17 @@ int queue_channel_report( U32* crwarray, U32 crwcount )
+ {
+     OBTAIN_CRWLOCK();
+ 
+-    if ((sysblk.crwcount + crwcount) > sysblk.crwalloc)
++    const U64 required = (U64)sysblk.crwcount + crwcount;
++    if (required > sysblk.crwalloc)
+     {
+-        /* Allocate larger queue */
+-        U32   newalloc  = sysblk.crwalloc + crwcount;
+-        U32*  newarray  = malloc( newalloc * sizeof(U32));
++        U32* newarray = NULL;
++        if (required <= UINT32_MAX && required <= SIZE_MAX / sizeof(U32))
++            newarray = malloc((size_t)required * sizeof(U32));
+ 
+         if (!newarray)
+         {
+-            /* Set overflow in last CRW */
+-            if (sysblk.crwarray)
++            /* Set overflow only when there is still a pending CRW. */
++            if (sysblk.crwindex < sysblk.crwcount)
+                 *(sysblk.crwarray + sysblk.crwcount - 1) |= CRW_OFLOW;
+             RELEASE_CRWLOCK();
+             return -1;
+@@ -180,7 +184,7 @@ int queue_channel_report( U32* crwarray, U32 crwcount )
+ 
+         /* Start using new queue */
+         sysblk.crwarray = newarray;
+-        sysblk.crwalloc = newalloc;
++        sysblk.crwalloc = (U32)required;
+     }
+ 
+     /* Add the new CRWs to the queue */
+@@ -212,6 +216,38 @@ void machine_check_crwpend()
+ } /* end function machine_check_crwpend */
+ 
+ 
++/*-------------------------------------------------------------------*/
++/* Queue a raw machine-check request for the CPU interrupt loop.     */
++/*-------------------------------------------------------------------*/
++const char* inject_machine_check( unsigned cpu, U64 mcic, U32 xdmg, U64 fsta )
++{
++    const char* error = NULL;
++
++    OBTAIN_INTLOCK(NULL);
++    if (cpu >= (unsigned)sysblk.maxcpu || !IS_CPU_ONLINE(cpu))
++        error = "target CPU is offline";
++    else
++    {
++        REGS* regs = sysblk.regs[cpu];
++        if (regs->cpustate != CPUSTATE_STARTED || regs->arch_mode != ARCH_900_IDX)
++            error = "target CPU must be started in z/Architecture mode";
++        else if (regs->mck_inject_pending)
++            error = "target CPU already has an injection pending";
++        else
++        {
++            regs->mck_inject_mcic = mcic;
++            regs->mck_inject_xdmg = xdmg;
++            regs->mck_inject_fsta = fsta;
++            regs->mck_inject_pending = true;
++            ON_IC_INTERRUPT(regs);
++            WAKEUP_CPU(regs);
++        }
++    }
++    RELEASE_INTLOCK(NULL);
++    return error;
++}
++
++
+ /*-------------------------------------------------------------------*/
+ /* Return next Channel Report Word (CRW)                             */
+ /*-------------------------------------------------------------------*/
+@@ -255,8 +291,7 @@ U32 crw = 0;
+ /* Return code:                                                      */
+ /*      0=No machine check, 1=Machine check presented                */
+ /*                                                                   */
+-/* Generic machine check function.  At the moment the only           */
+-/* supported machine check is the channel report.                    */
++/* Present an architectural channel report or a panel diagnostic.    */
+ /*                                                                   */
+ /* This routine must be called with the sysblk.intlock held          */
+ /*-------------------------------------------------------------------*/
+@@ -269,6 +304,17 @@ int rc = 0;
+     UNREFERENCED_370(xdmg);
+     UNREFERENCED_370(fsta);
+ 
++#if defined(FEATURE_001_ZARCH_INSTALLED_FACILITY)
++    if (regs->mck_inject_pending)
++    {
++        *mcic = regs->mck_inject_mcic;
++        *xdmg = regs->mck_inject_xdmg;
++        *fsta = regs->mck_inject_fsta;
++        regs->mck_inject_pending = false;
++        return 1;
++    }
++#endif
++
+ #ifdef FEATURE_CHANNEL_SUBSYSTEM
+     /* If there is a crw pending and we are enabled for the channel
+        report interrupt subclass then process the interrupt */
+diff --git a/opcode.h b/opcode.h
+index 630fb587..7183cb0d 100644
+--- a/opcode.h
++++ b/opcode.h
+@@ -2824,6 +2824,7 @@ int lddev_cmd (int, char **, char *);
+ /* Functions in module machchk.c */
+ int  ARCH_DEP( present_mck_interrupt ) (REGS *regs, U64 *mcic, U32 *xdmg, RADR *fsta);
+ void machine_check_crwpend (void);
++const char* inject_machine_check( unsigned cpu, U64 mcic, U32 xdmg, U64 fsta );
+ void build_attach_chrpt( DEVBLK *dev );
+ void build_detach_chrpt( DEVBLK *dev );
+ void build_chp_reset_chrpt( BYTE chpid, int solicited, int found );

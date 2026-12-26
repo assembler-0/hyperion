@@ -381,7 +381,7 @@
 #define ACC_ENH_MC         0x1000          /* Used by Enhanced MC    */
 
 #define ACCTYPE_HW         0               /* Hardware access        */
-#define ACCTYPE_INSTFETCH  0x0008          /* Instruction fetch      */
+#define ACCTYPE_INSTFETCH  ACC_READ        /* Instruction fetch      */
 #define ACCTYPE_READ       ACC_READ        /* Read storage           */
 #define ACCTYPE_WRITE_SKP  ACC_CHECK       /* Write, skip change bit */
 #define ACCTYPE_WRITE      ACC_WRITE       /* Write storage          */
@@ -609,7 +609,6 @@
 
 #endif
 #define OSTAILOR_OPENSOLARIS    0x00800000
-#define OSTAILOR_AFFINE         0x00400000      /* Decode Affine disabled waits */
 #define       OS_OPENSOLARIS   (0xFFFFFFFFFFFFFFFFULL &               \
     ~(0ULL                                                            \
         | PGMBIT(  PGM_PROTECTION_EXCEPTION                  )        \

@@ -257,7 +257,6 @@ DISABLE_GCC_UNUSED_FUNCTION_WARNING;
 
 #if !defined( FEATURE_028_TOD_CLOCK_STEER_FACILITY )
  UNDEF_INST( perform_timing_facility_function )
-UNDEF_INST( perform_timing_facility_function_rrf )
 #endif
 
 #if !defined( FEATURE_031_EXTRACT_CPU_TIME_FACILITY )
@@ -4674,9 +4673,9 @@ static INSTR_FUNC gen_opcode_b9xx[256][NUM_INSTR_TAB_PTRS] =
  /*B9B5*/ GENx___x___x___ ,
  /*B9B6*/ GENx___x___x___ ,
  /*B9B7*/ GENx___x___x___ ,
-/*B9B8*/ GENx___x___x___ ,
-/*B9B9*/ GENx___x___x900 ( "PTFF"      , RRF_a, ASMFMT_RRF_A    , perform_timing_facility_function_rrf                 ),
-/*B9BA*/ GENx___x___x___ ,
+ /*B9B8*/ GENx___x___x___ ,
+ /*B9B9*/ GENx___x___x___ ,
+ /*B9BA*/ GENx___x___x___ ,
  /*B9BB*/ GENx___x___x___ ,
  /*B9BC*/ GENx___x___x___ ,
  /*B9BD*/ GENx37Xx390x900 ( "TRTRE"     , RRF_c, ASMFMT_RRF_M3   , translate_and_test_reverse_extended                 ),

@@ -1,0 +1,224 @@
+Facility 140: extended-length SCCB
+
+
+diff --git a/facility.c b/facility.c
+index 1786c4d8..956b10a1 100644
+--- a/facility.c
++++ b/facility.c
+@@ -602,7 +602,10 @@ FT( NONE, NONE, NONE, 138_CONFIG_ZARCH_MODE )
+ FT( NONE, NONE, NONE, 139_MULTIPLE_EPOCH )
+ #endif
+ 
+-FT( NONE, NONE, NONE, 140_IBM_INTERNAL )
++#if defined(  FEATURE_140_EXT_LEN_SCCB_FACILITY )
++FT( Z900, Z900, NONE, 140_EXT_LEN_SCCB )
++#endif
++
+ FT( NONE, NONE, NONE, 141_IBM_INTERNAL )
+ 
+ #if defined(  FEATURE_142_ST_CPU_COUNTER_MULT_FACILITY )
+@@ -1191,7 +1194,7 @@ FT2( NULL,      NULL,      136_UNDEFINED,              "Undefined" )
+ FT2( NULL,      NULL,      137_UNDEFINED,              "Undefined" )
+ FT2( NULL,      NULL,      138_CONFIG_ZARCH_MODE,      "CZAM Facility (Configuration-z/Architecture-Architectural-Mode)" )
+ FT2( mod139,    NULL,      139_MULTIPLE_EPOCH,         "Multiple-Epoch Facility" )
+-FT2( NULL,      NULL,      140_IBM_INTERNAL,           "Assigned to IBM internal use" )
++FT2( NULL,      NULL,      140_EXT_LEN_SCCB,           "Extended-Length-SCCB Facility" )
+ FT2( NULL,      NULL,      141_IBM_INTERNAL,           "Assigned to IBM internal use" )
+ FT2( mod142,    instr142,  142_ST_CPU_COUNTER_MULT,    "Store-CPU-Counter-Multiple Facility" )
+ FT2( NULL,      NULL,      143_UNDEFINED,              "Undefined" )
+diff --git a/feat900.h b/feat900.h
+index 39f7385f..43ba2359 100644
+--- a/feat900.h
++++ b/feat900.h
+@@ -126,6 +126,7 @@
+ #define FEATURE_135_ZVECTOR_ENH_FACILITY_1
+ //efine FEATURE_138_CONFIG_ZARCH_MODE_FACILITY
+ //efine FEATURE_139_MULTIPLE_EPOCH_FACILITY
++#define FEATURE_140_EXT_LEN_SCCB_FACILITY
+ //efine FEATURE_142_ST_CPU_COUNTER_MULT_FACILITY
+ #define FEATURE_144_TEST_PEND_EXTERNAL_FACILITY
+ #define FEATURE_145_INS_REF_BITS_MULT_FACILITY
+diff --git a/service.c b/service.c
+index fbb1b7b7..ac892793 100644
+--- a/service.c
++++ b/service.c
+@@ -1634,6 +1634,10 @@ SCCB_CHSET_INFO* sccbchp;               /* -> SCCB channel path info */
+ 
+ SCCB_CSI_INFO*  sccbcsi;                /* -> SCCB channel subsys inf*/
+ U16             offset;                 /* Offset from start of SCCB */
++U64             sccb_page;              /* Key page within the SCCB  */
++U32             scp_required;           /* SCP info length required  */
++U16             scp_cpuoff;             /* SCP info CPU array offset */
++int             scp_els;                /* Extended-length SCCB      */
+ 
+ #if defined( FEATURE_CHANNEL_SUBSYSTEM )
+ DEVBLK*         dev;                    /* Used to find CHPIDs       */
+@@ -1707,9 +1711,6 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
+     /* Load SCCB length from header */
+     FETCH_HW( sccblen, sccb->length  );
+ 
+-    /* Set the main storage reference bit */
+-    ARCH_DEP( or_storage_key )( sccb_absolute_addr, STORKEY_REF );
+-
+     /* Specification Exception if SCCB size less than 8 */
+     if (sccblen < sizeof( SCCB_HEADER ))
+         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
+@@ -1722,14 +1723,22 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
+ 
+         if (0
+             || sccb_first_byte < PSA_SIZE
+-            || sccb_last_byte > 0x80000000
+-            || (sccb_first_byte >= regs->PX && sccb_first_byte < (regs->PX + PSA_SIZE))
+-            || (sccb_last_byte  >= regs->PX && sccb_last_byte  < (regs->PX + PSA_SIZE))
++            || sccb_last_byte >= 0x80000000
++            /* Any overlap with the prefix area, not only the ends:
++               an extended-length SCCB may span several pages.      */
++            || (sccb_first_byte < (regs->PX + PSA_SIZE) && sccb_last_byte >= regs->PX)
+         )
+             ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
+ 
+         if (sccb_last_byte > regs->mainlim)
+             ARCH_DEP( program_interrupt )( regs, PGM_ADDRESSING_EXCEPTION );
++
++        /* Set the main storage reference bit in every key page the
++           SCCB occupies, now that the whole SCCB is known to exist */
++        for (sccb_page = sccb_first_byte & STORAGE_KEY_PAGEMASK;
++             sccb_page <= sccb_last_byte;
++             sccb_page += STORAGE_KEY_PAGESIZE)
++            ARCH_DEP( or_storage_key )( (RADR) sccb_page, STORKEY_REF );
+     }
+ 
+     /* Obtain lock if immediate response is not requested */
+@@ -1779,31 +1788,56 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
+ 
+     read_scpinfo:
+ 
+-        /* Set the main storage change bit */
+-        ARCH_DEP( or_storage_key )( sccb_absolute_addr, STORKEY_CHANGE );
+-
+-        /* Set response code X'0100' if SCCB crosses a page boundary */
+-        if ((sccb_absolute_addr & STORAGE_KEY_PAGEMASK) !=
+-           ((sccb_absolute_addr + sccblen - 1) & STORAGE_KEY_PAGEMASK))
++        /* The extended-length-SCCB facility (bit 140) lets this
++           command use an SCCB that crosses a page boundary, extends
++           the fixed part to 144 bytes, and, when the variable-length
++           response bit is set, reports the length required in an
++           SCCB that is too short (QEMU hw/s390x/sclp.c, Linux
++           sclp_early_read_info).                                    */
++        scp_els = FACILITY_ENABLED( 140_EXT_LEN_SCCB, regs ) ? 1 : 0;
++        scp_cpuoff = scp_els ? SCCB_SCP_INFO_ELS_CPU_OFFSET
++                             : (U16) SCCB_SCP_INFO_CPU_OFFSET;
++        scp_required = scp_cpuoff
++                     + (U32) sizeof( SCCB_CPU_INFO ) * sysblk.maxcpu
++#if defined( FEATURE_MPF_INFO )
++                     + (U32) sizeof( SCCB_MPF_INFO ) * (sysblk.maxcpu - 1)
++#endif
++                     ;
++
++        /* Set the main storage change bit in every key page the SCCB
++           occupies: the response code is stored even on error       */
++        for (sccb_page = sccb_absolute_addr & STORAGE_KEY_PAGEMASK;
++             sccb_page <= (U64) sccb_absolute_addr + sccblen - 1;
++             sccb_page += STORAGE_KEY_PAGESIZE)
++            ARCH_DEP( or_storage_key )( (RADR) sccb_page, STORKEY_CHANGE );
++
++        /* Set response code X'0100' if SCCB crosses a page boundary
++           and the extended-length-SCCB facility is not installed   */
++        if (!scp_els
++            && (sccb_absolute_addr & STORAGE_KEY_PAGEMASK) !=
++               ((sccb_absolute_addr + sccblen - 1) & STORAGE_KEY_PAGEMASK))
+         {
+             sccb->reas = SCCB_REAS_NOT_PGBNDRY;
+             sccb->resp = SCCB_RESP_BLOCK_ERROR;
+             break;
+         }
+ 
+-        /* Set response code X'0300' if SCCB length
+-           is insufficient to contain SCP info */
+-        if ( sccblen < sizeof( SCCB_HEADER ) + sizeof( SCCB_SCP_INFO )
+-                + (sizeof( SCCB_CPU_INFO ) * sysblk.maxcpu))
++        /* Set response code X'0300' if SCCB length is insufficient to
++           contain the SCP info, the CPU array and the MPF array. With
++           the facility and a variable-length request, store the
++           length required so the program can retry with it.        */
++        if (sccblen < scp_required)
+         {
++            if (scp_els && (sccb->type & SCCB_TYPE_VARIABLE))
++                STORE_HW( sccb->length, (U16) scp_required );
+             sccb->reas = SCCB_REAS_TOO_SHORT;
+             sccb->resp = SCCB_RESP_BLOCK_ERROR;
+             break;
+         }
+ 
+-        /* Point to SCCB data area following SCCB header */
++        /* Clear the whole fixed part following the SCCB header */
+         sccbscp = (SCCB_SCP_INFO*)(sccb+1);
+-        memset( sccbscp, 0, sizeof( SCCB_SCP_INFO ));
++        memset( sccbscp, 0, scp_cpuoff - sizeof( SCCB_HEADER ));
+ 
+         /* Set main storage size in SCCB...
+          *
+@@ -1858,7 +1892,7 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
+ #endif
+         /* Set CPU array count and offset in SCCB */
+         STORE_HW( sccbscp->numcpu, sysblk.maxcpu );
+-        offset = sizeof( SCCB_HEADER ) + sizeof( SCCB_SCP_INFO );
++        offset = scp_cpuoff;
+         STORE_HW( sccbscp->offcpu, offset );
+ 
+ #if defined( FEATURE_MPF_INFO )
+@@ -1872,7 +1906,7 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
+         STORE_HW( sccbscp->numhsa, 0 );
+ 
+ #if defined( FEATURE_MPF_INFO )
+-        offset += (U16)sizeof( SCCB_MPF_INFO ) * sysblk.maxcpu-1;
++        offset += (U16)(sizeof( SCCB_MPF_INFO ) * (sysblk.maxcpu - 1));
+ #endif
+         STORE_HW( sccbscp->offhsa, offset );
+ 
+@@ -1910,7 +1944,7 @@ BYTE*           xstmap;                 /* Xstore bitmap, zero means
+ #endif
+ 
+         /* Build the CPU information array after the SCP info */
+-        sccbcpu = (SCCB_CPU_INFO*)(sccbscp+1);
++        sccbcpu = (SCCB_CPU_INFO*)((BYTE*)sccb + scp_cpuoff);
+ 
+         for (i=0; i < sysblk.maxcpu; i++, sccbcpu++)
+         {
+diff --git a/service.h b/service.h
+index 49339042..01d80d44 100644
+--- a/service.h
++++ b/service.h
+@@ -164,6 +164,15 @@ typedef struct _SCCB_SCP_INFO
+ }
+ SCCB_SCP_INFO;
+ 
++/* Offset of the CPU information array in a READ SCP INFO response.
++   Without the extended-length-SCCB facility (bit 140) the array
++   follows the 128-byte fixed part. With it the fixed part is 144
++   bytes (bytes 128-143 carry further characteristics), and the
++   program must locate the array through offcpu (Linux
++   struct read_info_sccb, QEMU ReadInfo).                           */
++#define SCCB_SCP_INFO_CPU_OFFSET      (sizeof( SCCB_HEADER ) + sizeof( SCCB_SCP_INFO ))
++#define SCCB_SCP_INFO_ELS_CPU_OFFSET  144
++
+ /* Bit definitions for installed facilities */
+ #define SCCB_IFM0_CHANNEL_PATH_INFORMATION              0x80
+ #define SCCB_IFM0_CHANNEL_PATH_SUBSYSTEM_COMMAND        0x40
+diff --git a/stfl.h b/stfl.h
+index a2a20d40..d75a95df 100644
+--- a/stfl.h
++++ b/stfl.h
+@@ -329,7 +329,11 @@
+ #define STFL_139_MULTIPLE_EPOCH      139    /* Multiple-epoch facility. If
+                                                bit 139 is one, bits 25 and
+                                                28 are also one.          */
+-#define STFL_140_IBM_INTERNAL        140    /* IBM internal use          */
++#define STFL_140_EXT_LEN_SCCB        140    /* Extended-length-SCCB: READ
++                                               SCP INFO and READ CPU INFO
++                                               SCCBs may cross a 4K page
++                                               and report the length they
++                                               require.                  */
+ 
+ #define STFL_141_IBM_INTERNAL        141    /* IBM internal use          */
+ 

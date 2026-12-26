@@ -269,7 +269,7 @@ CREG    newcr12 = 0;                    /* CR12 upon completion      */
                regs->exrl ? (regs->ET + 6) : (regs->ET + 4);
 
     /* Fetch flags from the instruction address space */
-    mn = MADDR (pl_addr, USE_INST_SPACE, regs, ACCTYPE_READ, regs->psw.pkey);
+    mn = MADDR (pl_addr, USE_INST_SPACE, regs, ACCTYPE_INSTFETCH, regs->psw.pkey);
     FETCH_HW(flags, mn);
 
 #if defined(FEATURE_001_ZARCH_INSTALLED_FACILITY)
@@ -282,22 +282,22 @@ CREG    newcr12 = 0;                    /* CR12 upon completion      */
         regs->program_interrupt (regs, PGM_SPECIFICATION_EXCEPTION);
 
     /* Fetch the offset to the new psw */
-    mn = MADDR (pl_addr + 2, USE_INST_SPACE, regs, ACCTYPE_READ, regs->psw.pkey);
+    mn = MADDR (pl_addr + 2, USE_INST_SPACE, regs, ACCTYPE_INSTFETCH, regs->psw.pkey);
     FETCH_HW(psw_offset, mn);
 
     /* Fetch the offset to the new ar */
-    mn = MADDR (pl_addr + 4, USE_INST_SPACE, regs, ACCTYPE_READ, regs->psw.pkey);
+    mn = MADDR (pl_addr + 4, USE_INST_SPACE, regs, ACCTYPE_INSTFETCH, regs->psw.pkey);
     FETCH_HW(ar_offset, mn);
 
     /* Fetch the offset to the new gr */
-    mn = MADDR (pl_addr + 6, USE_INST_SPACE, regs, ACCTYPE_READ, regs->psw.pkey);
+    mn = MADDR (pl_addr + 6, USE_INST_SPACE, regs, ACCTYPE_INSTFETCH, regs->psw.pkey);
     FETCH_HW(gr_offset, mn);
 
 #if defined(FEATURE_001_ZARCH_INSTALLED_FACILITY)
     /* Fetch the offset to the new disjoint gr_h */
     if((flags & 0x0003) == 0x0003)
     {
-        mn = MADDR (pl_addr + 8, USE_INST_SPACE, regs, ACCTYPE_READ, regs->psw.pkey);
+        mn = MADDR (pl_addr + 8, USE_INST_SPACE, regs, ACCTYPE_INSTFETCH, regs->psw.pkey);
         FETCH_HW(grd_offset, mn);
     }
 #endif /*defined(FEATURE_001_ZARCH_INSTALLED_FACILITY)*/
@@ -4676,10 +4676,6 @@ VADR    effective_addr2;                /* Effective address         */
 int     i, m, n;                        /* Integer work areas        */
 U64    *p1, *p2 = NULL;                 /* Mainstor pointers         */
 U16     updated = 0;                    /* Updated control regs      */
-#if defined( FEATURE_130_INSTR_EXEC_PROT_FACILITY )
-U32     previous_iepe = regs->CR_L(0) & CR0_IEPE;
-#endif
-
 
     RSY( inst, regs, r1, r3, b2, effective_addr2 );
     PER_ZEROADDR_XCHECK( regs, b2 );
@@ -4727,11 +4723,6 @@ U32     previous_iepe = regs->CR_L(0) & CR0_IEPE;
         regs->CR_G( (r1 + i) & 0xF ) = fetch_dw( p2 );
         updated |= BIT( (r1 + i) & 0xF );
     }
-
-#if defined( FEATURE_130_INSTR_EXEC_PROT_FACILITY )
-    if (previous_iepe != (regs->CR_L(0) & CR0_IEPE))
-        INVALIDATE_AIA( regs );
-#endif
 
     /* Actions based on updated control regs */
     SET_IC_MASK( regs );
@@ -5524,161 +5515,6 @@ int     cc;                             /* Condition code            */
 
 
 #if defined( FEATURE_028_TOD_CLOCK_STEER_FACILITY )
-/*-------------------------------------------------------------------*/
-/* B9B9 PTFF - Perform Timing Facility Function                 [RRF] */
-/*-------------------------------------------------------------------*/
-DEF_INST( perform_timing_facility_function_rrf )
-{
-    int     r1, r2, r3, m4, fc;
-
-    RRF_RM( inst, regs, r1, r2, r3, m4 );
-
-    /* All control instructions are restricted in transaction mode */
-    TXF_INSTR_CHECK( regs );
-
-    /* z/VM should always simulate this instruction when in SIE mode */
-    SIE_INTERCEPT( regs );
-
-    /* Extract function code from GR(r3) bits 48-63 */
-    fc = (int)(regs->GR_G(r3) >> 48) & PTFF_GPR0_FC_MASK;
-
-    /* Specification exception if reserved bits in GR0 are non-zero */
-    if (regs->GR_L(0) & PTFF_GPR0_RESV)
-        regs->program_interrupt( regs, PGM_SPECIFICATION_EXCEPTION );
-
-    switch (fc)
-    {
-        /* Query functions */
-
-        case PTFF_GPR0_FC_QAF:
-            /* Use GR(r1) for parameter block address */
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( query_available_functions )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_QTO:
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( query_tod_offset )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_QSI:
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( query_steering_information )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_QPT:
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( query_physical_clock )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_QUI:
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( query_utc_information )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_QTOU:
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( query_tod_offset_user )( regs );
-            regs->psw.cc = 0;
-            return;
-
-#if defined( FEATURE_139_MULTIPLE_EPOCH_FACILITY )
-        case PTFF_GPR0_FC_QSIE:
-            if (!FACILITY_ENABLED( 139_MULTIPLE_EPOCH, regs ))
-                break;
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( query_steering_information_extended )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_QTOUE:
-            if (!FACILITY_ENABLED( 139_MULTIPLE_EPOCH, regs ))
-                break;
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( query_tod_offset_user_extended )( regs );
-            regs->psw.cc = 0;
-            return;
-#endif
-
-        /* Control functions */
-
-        case PTFF_GPR0_FC_ATO:
-            PRIV_CHECK( regs );
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( adjust_tod_offset )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_STO:
-            PRIV_CHECK( regs );
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( set_tod_offset )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_SFS:
-            PRIV_CHECK( regs );
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( set_fine_s_rate )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_SGS:
-            PRIV_CHECK( regs );
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( set_gross_s_rate )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_STOU:
-            PRIV_CHECK( regs );
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( set_tod_offset_user )( regs );
-            regs->psw.cc = 0;
-            return;
-
-#if defined( FEATURE_139_MULTIPLE_EPOCH_FACILITY )
-        case PTFF_GPR0_FC_STOE:
-            if (!FACILITY_ENABLED( 139_MULTIPLE_EPOCH, regs ))
-                break;
-            PRIV_CHECK( regs );
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( set_tod_offset_extended )( regs );
-            regs->psw.cc = 0;
-            return;
-
-        case PTFF_GPR0_FC_STOUE:
-            if (!FACILITY_ENABLED( 139_MULTIPLE_EPOCH, regs ))
-                break;
-            PRIV_CHECK( regs );
-            regs->GR(1) = regs->GR(r1);
-            ARCH_DEP( set_tod_offset_user_extended )( regs );
-            regs->psw.cc = 0;
-            return;
-#endif
-
-        default:
-            break;
-    }
-
-    /* Set cc3 if undefined Control function in Supervisor state */
-    if (1
-        && fc >= 64                     // (control function?)
-        && !PROBSTATE( &regs->psw )     // (supervisor state?)
-    )
-    {
-        regs->psw.cc = 3;
-        return;
-    }
-
-    /* Otherwise Problem state or undefined Query function */
-    regs->program_interrupt( regs, PGM_SPECIFICATION_EXCEPTION );
-}
 /*-------------------------------------------------------------------*/
 /* 0104 PTFF  - Perform Timing Facility Function                 [E] */
 /*-------------------------------------------------------------------*/

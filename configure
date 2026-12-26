@@ -20967,7 +20967,13 @@ if test "${enable_multi_cpu+set}" = set; then :
 $as_echo "ERROR: 'multi-cpu' value must be > 0 " >&6; }
                 hc_error=yes
             else
-              hc_cv_opt_num_cpu_engines=${enableval}
+              if test "${enableval}" -gt "$hc_cv_max_cpu_engines"; then
+                { $as_echo "$as_me:${as_lineno-$LINENO}: result: ERROR: 'multi-cpu' value must be <= ${hc_cv_max_cpu_engines} " >&5
+$as_echo "ERROR: 'multi-cpu' value must be <= ${hc_cv_max_cpu_engines} " >&6; }
+                hc_error=yes
+              else
+                hc_cv_opt_num_cpu_engines=${enableval}
+              fi
             fi
             ;;
         esac

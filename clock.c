@@ -1461,4 +1461,4 @@ int clock_hresume(void *file)
     return 0;
 }
 
-#endif
+#endif /*!defined(_GEN_ARCH)*/

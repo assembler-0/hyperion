@@ -1133,22 +1133,6 @@ U32   code;
 
 #undef DIAG308_DEBUG
 
-    case 0x318:
-    /*---------------------------------------------------------------*/
-    /* Diagnose 318: Set CP Name and Version Codes                   */
-    /*---------------------------------------------------------------*/
-        if (r3 != 0)
-        {
-            ARCH_DEP(program_interrupt)(regs, PGM_SPECIFICATION_EXCEPTION);
-            break;
-        }
-        /* CPNC = bits 56-63 of GR_P(r1), CPVC = bits 56-63 of GR_P(r1+1) */
-        regs->cpnc = (U8)(regs->GR_G(r1) >> 56);
-        regs->cpvc = (U8)(regs->GR_G(r1 + 1) >> 56);
-        regs->cpnc_valid = 1;
-        regs->psw.cc = 0;
-        break;
-
 #ifdef FEATURE_HERCULES_DIAGCALLS
     case 0xF00:
     /*---------------------------------------------------------------*/

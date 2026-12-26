@@ -1,0 +1,433 @@
+SIE: take the guest's vector facility from its state description
+
+Whether a guest has the vector facility is for its state description to
+say (SIEBK SIEECVEC, Linux ECA_VX), and its registers are in the storage
+designated there unless the host manages them (SIEGVRD and SIEECHRM, Linux
+gvrd and ECD_HOSTREGMGMT). Until now the vector enablement control of the
+host decided, so a z/VM guest got a data exception with DXC X'FE'.
+
+tests/sie-vector.tst fails without this.
+
+
+
+diff --git a/esa390.h b/esa390.h
+index 107d7f0c..6303e670 100644
+--- a/esa390.h
++++ b/esa390.h
+@@ -2224,7 +2224,13 @@ struct SIE2BK
+ 
+ /*1A0*/ FWORD  fld;                     /* Facility List Designation */
+                                         /* --> STFLE bits for guest  */
+-/*1A4*/ BYTE   resv1a4b[68];
++/*1A4*/ BYTE   resv1a4b[36];
++/*1C8*/ FWORD  ecd;                     /* Execution Controls 'D'    */
++
++#define SIE_ECD0        ecd[0]          /* Exec. Controls 'D' Byte 0 */
++#define SIE_ECD0_HRM    0x20            /* Host Register Management  */
++
++/*1CC*/ BYTE   resv1ccb[28];
+ /*1E8*/ DBLWRD itdba;                   /* Interception TDB address  */
+ /*1F0*/ BYTE   resv1f0b[8];
+ /*1F8*/ DBLWRD vrd;                     /* Vector Regs. Designation  */
+@@ -2321,6 +2327,8 @@ CASSERT( sizeof( SIE2BK ) == 512, esa390_h );
+ #define SIE_VI_WHY_DRFNI 0x1001    /* DRF requested but not installed */
+ #define SIE_VI_WHY_PRALE 0x1002    /* Alerting enabled for preferred
+                                       non-DRF guest                  */
++#define SIE_VI_WHY_VRADR 0x1310    /* Vector register designation at an
++                                      invalid host address           */
+ #define SIE_VI_WHY_AZNNI 0x1005    /* Zone identified by AZN is not
+                                       installed                      */
+ #define SIE_VI_WHY_AZNNZ 0x1006    /* Nonzero AZN for non-RRF/DRF guest
+diff --git a/hstructs.h b/hstructs.h
+index 92b2c8e5..98c50f98 100644
+--- a/hstructs.h
++++ b/hstructs.h
+@@ -401,6 +401,9 @@ struct REGS {                           /* Processor registers       */
+         RADR    sie_xsl;                /* eXpanded Storage Limit    */
+         RADR    sie_rcpo;               /* Ref and Change Preserv.   */
+         RADR    sie_scao;               /* System Control Area       */
++        RADR    sie_vrd;                /* Guest's vector registers
++                                           (host absolute address) or
++                                           0 if the host manages them*/
+         S64     sie_epoch;              /* TOD offset in state desc. */
+ #endif
+         unsigned int
+diff --git a/opcode.h b/opcode.h
+index 64c04bd5..0f943980 100644
+--- a/opcode.h
++++ b/opcode.h
+@@ -2115,6 +2115,11 @@ do {                                                                  \
+     /* constraint mode, or if the vector enablement control (bit     */
+     /* 46) and the AFP control (bit 45) in control register zero     */
+     /* are not set to one.                                           */
++    /*                                                               */
++    /* Whether a SIE guest has the facility is for its state         */
++    /* description to say (SIEBK SIEECVEC, Linux ECA_VX), not for    */
++    /* the vector enablement control of the host itself: z/VM 6.4     */
++    /* has its own off when a guest first uses vectors.              */
+ 
+   #if defined( _FEATURE_SIE )
+ 
+@@ -2123,9 +2128,7 @@ do {                                                                  \
+         if (0                                                                  \
+             || !((_regs)->CR(0) & CR0_VOP)                                     \
+             || !((_regs)->CR(0) & CR0_AFP)                                     \
+-            || (SIE_MODE((_regs)) && (0                                        \
+-                                      || !(HOST(_regs)->CR(0) & CR0_VOP)       \
+-                                      || !(HOST(_regs)->CR(0) & CR0_AFP)))     \
++            || SIE_STATE_BIT_OFF( (_regs), EC1, VEC )                          \
+         )                                                                      \
+         {                                                                      \
+             (_regs)->dxc = DXC_VECTOR_INSTRUCTION;                             \
+diff --git a/sie.c b/sie.c
+index f97a8578..adf05987 100644
+--- a/sie.c
++++ b/sie.c
+@@ -603,6 +603,37 @@ int     i;                              /* (work)                    */
+         return;
+     }
+ 
++    /* The guest's vector registers are in the storage designated for them
++       unless the host manages them itself, which leaves them in the CPU.
++       (SIEBK SIEGVRD and SIEECHRM, Linux gvrd and ECD_HOSTREGMGMT)
++    */
++    GUESTREGS->sie_vrd = 0;
++
++#if defined( FEATURE_129_ZVECTOR_FACILITY ) && defined( FEATURE_001_ZARCH_INSTALLED_FACILITY )
++    if (1
++        &&  (STATEBK->SIE_EC1  & SIE_EC1_VEC)
++        && !(STATEBK->SIE_ECD0 & SIE_ECD0_HRM)
++    )
++    {
++        RADR vrd;
++        FETCH_DW( vrd, STATEBK->vrd );
++        vrd &= ~0x1FFULL;
++
++        if (vrd)
++        {
++            vrd = apply_host_prefixing( regs, vrd );
++
++            if (vrd > regs->mainlim)
++            {
++                SIE_SET_VI( SIE_VI_WHO_CPU, SIE_VI_WHEN_SIENT, SIE_VI_WHY_VRADR, GUESTREGS );
++                STATEBK->c = SIE_C_VALIDITY;
++                return;
++            }
++            GUESTREGS->sie_vrd = vrd;
++        }
++    }
++#endif
++
+     /* Validate MSO */
+     if (GUESTREGS->sie_mso)
+     {
+@@ -720,6 +751,23 @@ int     i;                              /* (work)                    */
+     GUESTREGS->fpc =  regs->fpc;
+ #endif
+ 
++#if defined( FEATURE_129_ZVECTOR_FACILITY )
++    /* The floating-point registers, which are the left halves of the first
++       sixteen vector registers, are the guest's in the CPU already.
++    */
++    if (GUESTREGS->sie_vrd)
++    {
++        BYTE* area = regs->mainstor + GUESTREGS->sie_vrd;
++
++        for (n=0; n < 32; n++)
++        {
++            if (n >= 16)
++                FETCH_DW( GUESTREGS->VR_D( n, 0 ), area + (n * 16) );
++            FETCH_DW( GUESTREGS->VR_D( n, 1 ), area + (n * 16) + 8 );
++        }
++    }
++#endif
++
+     /* Load GR14 and GR15 */
+     FETCH_W( GUESTREGS->GR(14), STATEBK->gr14 );
+     FETCH_W( GUESTREGS->GR(15), STATEBK->gr15 );
+@@ -1647,6 +1695,26 @@ void ARCH_DEP( sie_exit )( REGS* regs, int icode )
+     /* Update the appropriate host registers */
+     memcpy( regs->gr,  GUESTREGS->gr,  14 * sizeof( regs->gr [0] ));
+     memcpy( regs->ar,  GUESTREGS->ar,  16 * sizeof( regs->ar [0] ));
++#if defined( FEATURE_129_ZVECTOR_FACILITY )
++    /* Put the guest's vector registers back where they came from. The host
++       keeps its own but for the floating-point registers.
++    */
++    if (GUESTREGS->sie_vrd)
++    {
++        BYTE* area = regs->mainstor + GUESTREGS->sie_vrd;
++
++        for (n=0; n < 32; n++)
++        {
++            STORE_DW( area + (n * 16),     GUESTREGS->VR_D( n, 0 ));
++            STORE_DW( area + (n * 16) + 8, GUESTREGS->VR_D( n, 1 ));
++        }
++        for (n=0; n < 16; n++)
++            regs->FPR_L( n ) = GUESTREGS->FPR_L( n );
++
++        ARCH_DEP( or_storage_key )( GUESTREGS->sie_vrd, (STORKEY_REF | STORKEY_CHANGE) );
++    }
++    else
++#endif
+     memcpy( regs->vfp, GUESTREGS->vfp, 32 * sizeof( regs->vfp[0] ));
+ #if defined( FEATURE_BINARY_FLOATING_POINT )
+     regs->fpc = GUESTREGS->fpc;
+diff --git a/tests/sie-vector.core b/tests/sie-vector.core
+new file mode 100755
+index 0000000000000000000000000000000000000000..7c27e36bce08f39e9e1b4cf5f7318e6e4790a3c8
+GIT binary patch
+literal 66048
+zcmeI*zfTi!7{~Fay%vgA?od=z)LWhCgd3VhjDse(=ty93we%kV#otyv&tKrr>p(i0
+zAb$ZP^DS;Jrn!N^jxHKQ!3IB(6^MPmlDqp3PoD4d{p4;wGwgAh+0KC3&T3oPt@U3&
+zZCkf#B{n-}D@$e<e>N5>wm1{p;*EJ*oUqKAIi8KIcxIQrr><u<nz{p499=VK$VQ@U
+ze5KK}iLxJN61QTLmbevfYW?mnwGy{d`rO*+khUu4b7N_%GFj+vcU%2OH^08xXxiDb
+zA7&GGy4`Kso3hC2tC6*LI#c#TCvmD4)Dowf3&JnGK`p4Q&k^P7`9{-*%6^zjoNA$6
+zQ4GSUr=D+KuK%!^M$`Jrewa`4RWH7_yzG<`Hx3;?vN%{CjP08r2Nw4JYRA&E8BVVK
+z+>(FE{>~Qw0000000000000000001XPU=pYjiv6C701$+UA6JFW!DSib7mLTubrC&
+z00000000000000000000000000000000000fd5&cV3|E~K5v)i`18N_t`m0Mi2(or
+z0H9lCL{>N=C-S04^ooM$6Z^z|Q4|M6zi@>o2E;*eNDPX@;)pmZhQu*(T$~WY;-okw
+zP77aj>wAw4v*M<>CFaC!aYx)0_r!hiKs*$WL`^&vPsCFZif1Ac&&3PzQoItc#k^P$
+zZ^T>iPP`W%#7Dt*0000000000000000000000000000000000000000000000001h
+PE|;0@1W+38EVuC+G#ssW
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/sie-vector.s b/tests/sie-vector.s
+new file mode 100644
+index 00000000..c8d1660b
+--- /dev/null
++++ b/tests/sie-vector.s
+@@ -0,0 +1,185 @@
++# Source of sie-vector.core. Assemble with
++#   llvm-mc -triple=s390x -mcpu=z13 -filetype=obj sie-vector.s -o sie-vector.o
++#   ld.lld -m elf64_s390 --image-base=0 -Ttext=0 --oformat binary sie-vector.o -o sie-vector.core
++#
++# A SIE guest and the vector facility. The host runs with its own vector
++# enablement control (CR0 bit 46) off, as z/VM does. Each case leaves the
++# interception code at 0x7000 + case and the rest for the script to compare.
++    .machine z13
++    .text
++    .org 0x1a0
++    .quad 0x0000000180000000, host          # restart new PSW
++    .org 0x1d0
++    .quad 0x0002000180000000, 0xdead        # program new PSW of the host
++    .org 0x200
++host:
++    larl  %r10, sdesc
++    larl  %r11, area
++    lghi  %r9, 0x7000
++    llill %r7, 0xa000                       # results
++    llill %r6, 0x9800                       # what the guest stores
++    llilh %r5, 1                            # the guest's prefix area
++    # The host's vector registers: byte 0x80 + number.
++    lctlg %c0, %c0, on
++    larl  %r1, hostregs
++    vlm   %v0, %v15, 0(%r1)
++    vlm   %v16, %v31, 256(%r1)
++    lctlg %c0, %c0, off
++
++    # 1: enabled, registers in the designated storage.
++    mvi   0x4d(%r10), 0x02
++    bras  %r14, run
++    stc   %r2, 1(%r9)
++    mvc   0x0(16,%r7), 0x0(%r6)                # what the guest saw in V0
++    mvc   0x10(16,%r7), 0x100(%r6)                # and in V16
++    mvc   0x20(16,%r7), 0xf0(%r11)            # V15 and V31 after the guest
++    mvc   0x30(16,%r7), 0x1f0(%r11)
++    lctlg %c0, %c0, on
++    vstm  %v15, %v16, 0x40(%r7)                # the host's V15 and V16
++    vst   %v31, 0x60(%r7)
++    larl  %r1, hostregs
++    vlm   %v0, %v15, 0(%r1)
++    vlm   %v16, %v31, 256(%r1)
++    lctlg %c0, %c0, off
++
++    # 2: enabled, registers managed by the host.
++    mvi   0x1c8(%r10), 0x20
++    bras  %r14, run
++    stc   %r2, 2(%r9)
++    mvc   0x100(16,%r7), 0x0(%r6)
++    mvc   0x110(16,%r7), 0x100(%r6)
++    mvi   0x1c8(%r10), 0
++
++    # 3: not enabled in the state description.
++    mvi   0x4d(%r10), 0
++    bras  %r14, run
++    stc   %r2, 3(%r9)
++    mvc   0x200(4,%r7), 0x8c(%r5)                # guest's interruption code
++    mvc   0x204(4,%r7), 0x90(%r5)                # and data-exception code
++    xc    0x8c(8,%r5), 0x8c(%r5)
++
++    # 4: enabled there, but not in the guest's CR0.
++    mvi   0x4d(%r10), 0x02
++    mvi   0x105(%r10), 0x04
++    bras  %r14, run
++    stc   %r2, 4(%r9)
++    mvc   0x208(4,%r7), 0x8c(%r5)
++    mvc   0x20c(4,%r7), 0x90(%r5)
++    mvi   0x105(%r10), 0x06
++
++    # 5: designated storage that does not exist.
++    mvhi  0x1f8(%r10), 0x7f
++    bras  %r14, run
++    stc   %r2, 5(%r9)
++    mvc   0x210(6,%r7), 0x56(%r10)
++    lpswe done
++
++    # Run the guest from its start. Returns the interception code in R2.
++run:
++    mvc   0x90(16,%r10), guestpsw
++    mvi   0x50(%r10), 0
++    .insn s, 0xb2140000, 0(%r10)
++    llgc  %r2, 0x50(%r10)
++    br    %r14
++
++    .balign 8
++on: .quad 0x60000
++off: .quad 0x40000
++guestpsw: .quad 0x0000000180000000, guest
++done: .quad 0x0002000180000000, 0
++
++    .org 0x3000
++guest:
++    vstm  %v0, %v15, 0x0(%r6)
++    vstm  %v16, %v31, 0x100(%r6)
++    vrepib %v15, 0x55
++    vrepib %v31, 0x66
++    diag  %r0, %r0, 0x44                    # intercepted
++guestpgm:
++    diag  %r0, %r0, 0x44
++
++    .org 0x8000                             # state description
++sdesc:
++    .org 0x8002
++    .byte 0x08                              # ESAME guest
++    .byte 0x08                              # V=R
++    .long 0x10000                           # prefix
++    .org 0x8088
++    .quad 0x100000                          # main storage extent
++    .org 0x8100
++    .quad 0x60000                           # guest CR0: AFP and vector
++    .org 0x81f8
++    .quad 0x9000                            # vector register designation
++
++    .org 0x9000                             # byte = register number + 1
++area:
++    .fill 16, 1, 1
++    .fill 16, 1, 2
++    .fill 16, 1, 3
++    .fill 16, 1, 4
++    .fill 16, 1, 5
++    .fill 16, 1, 6
++    .fill 16, 1, 7
++    .fill 16, 1, 8
++    .fill 16, 1, 9
++    .fill 16, 1, 10
++    .fill 16, 1, 11
++    .fill 16, 1, 12
++    .fill 16, 1, 13
++    .fill 16, 1, 14
++    .fill 16, 1, 15
++    .fill 16, 1, 16
++    .fill 16, 1, 17
++    .fill 16, 1, 18
++    .fill 16, 1, 19
++    .fill 16, 1, 20
++    .fill 16, 1, 21
++    .fill 16, 1, 22
++    .fill 16, 1, 23
++    .fill 16, 1, 24
++    .fill 16, 1, 25
++    .fill 16, 1, 26
++    .fill 16, 1, 27
++    .fill 16, 1, 28
++    .fill 16, 1, 29
++    .fill 16, 1, 30
++    .fill 16, 1, 31
++    .fill 16, 1, 32
++    .org 0x9400
++hostregs:
++    .fill 16, 1, 128
++    .fill 16, 1, 129
++    .fill 16, 1, 130
++    .fill 16, 1, 131
++    .fill 16, 1, 132
++    .fill 16, 1, 133
++    .fill 16, 1, 134
++    .fill 16, 1, 135
++    .fill 16, 1, 136
++    .fill 16, 1, 137
++    .fill 16, 1, 138
++    .fill 16, 1, 139
++    .fill 16, 1, 140
++    .fill 16, 1, 141
++    .fill 16, 1, 142
++    .fill 16, 1, 143
++    .fill 16, 1, 144
++    .fill 16, 1, 145
++    .fill 16, 1, 146
++    .fill 16, 1, 147
++    .fill 16, 1, 148
++    .fill 16, 1, 149
++    .fill 16, 1, 150
++    .fill 16, 1, 151
++    .fill 16, 1, 152
++    .fill 16, 1, 153
++    .fill 16, 1, 154
++    .fill 16, 1, 155
++    .fill 16, 1, 156
++    .fill 16, 1, 157
++    .fill 16, 1, 158
++    .fill 16, 1, 159
++
++    .org 0x101d0
++    .quad 0x0000000180000000, guestpgm      # program new PSW of the guest
++    .org 0x10200
+diff --git a/tests/sie-vector.tst b/tests/sie-vector.tst
+new file mode 100644
+index 00000000..cf28b44f
+--- /dev/null
++++ b/tests/sie-vector.tst
+@@ -0,0 +1,41 @@
++*Testcase sie-vector: the vector facility of a SIE guest
++*
++*   The state description says whether the guest has the facility
++*   (EC1 X'02') and where its registers are (X'1F8'), unless the host
++*   manages them (ECD X'20'). The host's own vector enablement control
++*   is off, as z/VM leaves it.
++*
++mainsize    2
++numcpu      1
++sysclear
++archlvl     z/Arch
++loadcore    "$(testpath)/sie-vector.core" 0x0
++*Program 7
++runtest     2
++
++*Compare
++r 7000.8
++*Want "Interception codes of cases 1 to 5" 00040404 04200000
++r a000.10
++*Want "V0: floating-point half from the CPU" 80808080 80808080 01010101 01010101
++r a010.10
++*Want "V16 from the designated storage" 11111111 11111111 11111111 11111111
++r a020.10
++*Want "V15 back in the storage" 55555555 55555555 55555555 55555555
++r a030.10
++*Want "V31 back in the storage" 66666666 66666666 66666666 66666666
++r a040.10
++*Want "V15 of the host: the guest's floating-point half" 55555555 55555555 8F8F8F8F 8F8F8F8F
++r a050.10
++*Want "V16 of the host" 90909090 90909090 90909090 90909090
++r a060.10
++*Want "V31 of the host" 9F9F9F9F 9F9F9F9F 9F9F9F9F 9F9F9F9F
++r a100.10
++*Want "V0 managed by the host" 80808080 80808080 80808080 80808080
++r a110.10
++*Want "V16 managed by the host" 90909090 90909090 90909090 90909090
++r a200.10
++*Want "Data exceptions X'FE' without either control" 00060007 000000FE 00060007 000000FE
++r a210.6
++*Want "Validity interception" 01101310 0000
++*Done

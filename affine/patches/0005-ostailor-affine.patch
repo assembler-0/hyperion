@@ -1,0 +1,227 @@
+ostailor affine: show the Affine crash record
+
+
+diff --git a/cmdtab.h b/cmdtab.h
+index b4dc74f4..085de542 100644
+--- a/cmdtab.h
++++ b/cmdtab.h
+@@ -1173,7 +1173,7 @@
+ #define ostailor_cmd_desc       "Tailor trace information for specific OS"
+ #define ostailor_cmd_help       \
+                                 \
+-  "Format: \"ostailor [quiet|os/390|z/os|vm|vse|z/vse|linux|opensolaris|null]\".\n"  \
++  "Format: \"ostailor [affine|quiet|os/390|z/os|vm|vse|z/vse|linux|opensolaris|null]\".\n"  \
+   "Specifies the intended operating system. The effect is to reduce\n"          \
+   "control panel message traffic by selectively suppressing program\n"          \
+   "check trace messages which are considered normal in the specified\n"         \
+diff --git a/cpu.c b/cpu.c
+index bf2aa19a..98fa8845 100644
+--- a/cpu.c
++++ b/cpu.c
+@@ -71,6 +71,78 @@
+   static void* cpu_uninit( int cpu, REGS* regs );
+ #endif
+ 
++/*-------------------------------------------------------------------*/
++#if defined( FEATURE_001_ZARCH_INSTALLED_FACILITY )
++/* Affine's prefixed lowcore wire format v1 (Z-LOG-1). */
++static void ARCH_DEP( display_affine_crash )( REGS* regs )
++{
++    enum { OFFSET = 0x1400, SIZE = 256, TEXT = 128, MAX_FRAMES = 8 };
++    const U64 wait = regs->psw.IA;
++    const char* engine = PTYPSTR( regs->cpuad );
++    const unsigned cpu = regs->cpuad;
++    BYTE record[SIZE];
++    char message[SIZE - TEXT + 1];
++    static const char* const causes[] = { "kernel fatal", "program interruption", "machine check" };
++
++    if (SIE_MODE( regs ) ||
++        (wait != 0xAE0000 &&
++            (wait < 0xAF0000 || wait > 0xB0FFFE || (wait & 1))))
++        return;
++
++    if (regs->PX > regs->mainlim || regs->mainlim - regs->PX < OFFSET + SIZE - 1)
++    {
++        WRMSG( HHC00837, "W", engine, cpu );
++        return;
++    }
++    memcpy( record, regs->mainstor + regs->PX + OFFSET, sizeof( record ) );
++    const unsigned cause = record[12];
++    const unsigned flags = record[13];
++    const unsigned depth = record[14];
++    if (memcmp( record, "AFNCRASH", 8 ) || fetch_hw( record + 8 ) != 1 ||
++        fetch_hw( record + 10 ) != SIZE || cause >= sizeof( causes ) / sizeof( causes[0] ) ||
++        (flags & ~0x3F) || depth > MAX_FRAMES || record[15])
++    {
++        WRMSG( HHC00837, "W", engine, cpu );
++        return;
++    }
++
++    unsigned i = 0;
++    for (; i < SIZE - TEXT && record[TEXT + i]; i++)
++    {
++        const BYTE byte = record[TEXT + i];
++        message[i] = byte >= 0x20 && byte <= 0x7E ? byte : '?';
++    }
++    message[i] = 0;
++    WRMSG( HHC00832, "I", engine, cpu, (U64)regs->PX, wait,
++        causes[cause], fetch_dw( record + 40 ), flags, message, (flags & 32) ? " [truncated]" : "" );
++
++    if (flags & 7)
++    {
++        char mask[17] = "-", address[17] = "-", r14[17] = "-", r15[17] = "-";
++        if (flags & 1)
++            MSGBUF( mask, "%016"PRIX64, fetch_dw( record + 16 ) );
++        if (flags & 2)
++            MSGBUF( address, "%016"PRIX64, fetch_dw( record + 24 ) );
++        if (flags & 4)
++        {
++            MSGBUF( r14, "%016"PRIX64, fetch_dw( record + 48 ) );
++            MSGBUF( r15, "%016"PRIX64, fetch_dw( record + 32 ) );
++        }
++        WRMSG( HHC00833, "I", engine, cpu, mask, address, r14, r15 );
++    }
++
++    const U64 stack = fetch_dw( record + 56 );
++    if (stack)
++    {
++        char frames[MAX_FRAMES * 17 + 1] = "";
++        for (i = 0; i < depth; i++)
++            snprintf( frames + i * 17, 18, " %016"PRIX64, fetch_dw( record + 64 + i * 8 ) );
++        WRMSG( HHC00836, "I", engine, cpu, (flags & 8) ? "interrupted" : "terminal",
++            stack, (flags & 16) ? " (incomplete)" : "", depth ? frames + 1 : "-" );
++    }
++}
++#endif
++
+ /*-------------------------------------------------------------------*/
+ /* Put all the CPUs in the configuration in check-stop state         */
+ /* Caller *MUST* hold INTLOCK!                                       */
+@@ -1883,6 +1955,10 @@ cpustate_stopping:
+                 WRMSG( HHC00826, "W", PTYPSTR( regs->cpuad ),
+                     regs->cpuad, "auto-" );
+             }
++#if defined( FEATURE_001_ZARCH_INSTALLED_FACILITY )
++            if (sysblk.ostailor & OSTAILOR_AFFINE)
++                ARCH_DEP( display_affine_crash )( regs );
++#endif
+             regs->cpustate = CPUSTATE_STOPPING;
+             RELEASE_INTLOCK( regs );
+             longjmp( regs->progjmp, SIE_NO_INTERCEPT );
+diff --git a/hconsts.h b/hconsts.h
+index fb5621d8..0dca68b6 100644
+--- a/hconsts.h
++++ b/hconsts.h
+@@ -609,6 +609,7 @@
+ 
+ #endif
+ #define OSTAILOR_OPENSOLARIS    0x00800000
++#define OSTAILOR_AFFINE         0x00400000      /* Decode Affine disabled waits */
+ #define       OS_OPENSOLARIS   (0xFFFFFFFFFFFFFFFFULL &               \
+     ~(0ULL                                                            \
+         | PGMBIT(  PGM_PROTECTION_EXCEPTION                  )        \
+diff --git a/hsccmd.c b/hsccmd.c
+index 4a40cfbe..328950cc 100644
+--- a/hsccmd.c
++++ b/hsccmd.c
+@@ -6919,7 +6919,7 @@ int pgmtrace_cmd( int argc, char* argv[], char* cmdline )
+ 
+     /* Clear the ostailor settings flag if it's now inaccurate */
+     if (sysblk.pgminttr != prev_sysblk_pgminttr)
+-        sysblk.ostailor = 0;
++        sysblk.ostailor &= OSTAILOR_AFFINE;
+ 
+     return 0;
+ }
+@@ -6974,7 +6974,7 @@ int ostailor_cmd( int argc, char* argv[], char* cmdline )
+         if (!ostailor)
+         {
+             /* Is existing OSTAILOR value still valid? */
+-            if (sysblk.ostailor)
++            if (sysblk.ostailor & ~OSTAILOR_AFFINE)
+             {
+                 /* Yes, verify that it's still accurate */
+ 
+@@ -7023,9 +7023,14 @@ int ostailor_cmd( int argc, char* argv[], char* cmdline )
+ 
+         if (!ostailor)
+             MSGBUF( msgbuf, "Custom(0x%16.16"PRIX64")", sysblk.pgminttr );
++        else if (sysblk.ostailor == OSTAILOR_AFFINE && sysblk.pgminttr == OS_DEFAULT)
++            STRLCPY( msgbuf, "AFFINE" );
+         else
+             MSGBUF( msgbuf, "%s", ostailor );
+ 
++        if ((sysblk.ostailor & OSTAILOR_AFFINE) && strcmp( msgbuf, "AFFINE" ))
++            STRLCAT( msgbuf, "+AFFINE" );
++
+         // "%-14s: %s"
+         WRMSG( HHC02203, "I", argv[0], msgbuf );
+         return 0;
+@@ -7055,6 +7060,21 @@ int ostailor_cmd( int argc, char* argv[], char* cmdline )
+ 
+     nolrasoe = sysblk.nolrasoe;
+ 
++    if (CMD( ostailor, AFFINE, 6 ))
++    {
++        if (b_on)
++            sysblk.ostailor |= OSTAILOR_AFFINE;
++        else if (b_off)
++            sysblk.ostailor &= ~OSTAILOR_AFFINE;
++        else
++        {
++            sysblk.ostailor = OSTAILOR_AFFINE;
++            sysblk.pgminttr = OS_DEFAULT;
++            sysblk.nolrasoe = false;
++        }
++        return 0;
++    }
++
+          if (CMD( ostailor, VM,      2 ))     { ost = OSTAILOR_VM;          mask = OS_VM;          }
+     else if (CMD( ostailor, Z/VM,    4 ))     { ost = OSTAILOR_VM;          mask = OS_VM;          }
+ 
+diff --git a/html/hercconf.html b/html/hercconf.html
+index 850100aa..6d44790c 100644
+--- a/html/hercconf.html
++++ b/html/hercconf.html
+@@ -1502,7 +1502,7 @@ FISH TEST...
+ <a name="OSTAILOR"></a>
+ <dt><code>OSTAILOR &nbsp; <u>DEFAULT</u> &#124; OS/390 &#124; z/OS
+     &#124; VM &#124; z/VM &#124; VSE &#124; z/VSE &#124; LINUX
+-    &#124; OpenSolaris &#124; QUIET &#124; NULL</code>
++    &#124; OpenSolaris &#124; AFFINE &#124; QUIET &#124; NULL</code>
+ <dd><p>
+     Specifies the intended operating system.  The effect of this
+     parameter is to reduce control panel message traffic by
+@@ -1544,6 +1544,11 @@ FISH TEST...
+     <p>
+     Use the "<code>pgmtrace</code>" panel command to fine tune the current settings.
+     <p>
++    <code>OSTAILOR AFFINE</code> enables the Affine crash record decoder
++    for z/Architecture disabled waits. <code>+AFFINE</code> and
++    <code>-AFFINE</code> toggle decoding independently of the program
++    interruption trace settings.
++    <p>
+ 
+ <a name="PANOPT"></a>
+ <dt><code>PANOPT &nbsp; <u>FULLPATH</u>&#124;NAMEONLY RATE=<u>SLOW</u>&#124;FAST&#124;<em>nnn</em> MSGCOLOR=<u>NO</u>&#124;DARK&#124;LIGHT TITLE=xxx</code>
+diff --git a/msgenu.h b/msgenu.h
+index efaabce4..71e056aa 100644
+--- a/msgenu.h
++++ b/msgenu.h
+@@ -740,12 +740,12 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
+ #define HHC00829 "Command cannot be issued once system has been IPLed"
+ #define HHC00830 "System cannot be IPLed once shadow file commands have been issued"
+ #define HHC00831 "Hercules needs to be restarted before proceeding"
+-//efine HHC00832 (available)
+-//efine HHC00833 (available)
++#define HHC00832 "Processor %s%02X: Affine crash v1 prefix %016"PRIX64" wait %016"PRIX64" cause %s code %016"PRIX64" flags %02X: %s%s"
++#define HHC00833 "Processor %s%02X: Affine crash old PSW %s %s R14 %s R15 %s"
+ #define HHC00834 "Processor %s%02X: %s"
+ #define HHC00835 "Processor %s%02X: aie invalidated; instruction being refetched"
+-//efine HHC00836 (available)
+-//efine HHC00837 (available)
++#define HHC00836 "Processor %s%02X: Affine %s stack %016"PRIX64" return addresses%s: %s"
++#define HHC00837 "Processor %s%02X: Affine crash record unavailable or incompatible"
+ //efine HHC00838 (available)
+ #define HHC00839 "Processor %s%02X: ipl failed: %s" // (bad IPL PSW)
+ #define HHC00840 "Processor %s%02X: External interrupt: interrupt key"

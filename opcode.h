@@ -2115,11 +2115,6 @@ do {                                                                  \
     /* constraint mode, or if the vector enablement control (bit     */
     /* 46) and the AFP control (bit 45) in control register zero     */
     /* are not set to one.                                           */
-    /*                                                               */
-    /* Whether a SIE guest has the facility is for its state         */
-    /* description to say (SIEBK SIEECVEC, Linux ECA_VX), not for    */
-    /* the vector enablement control of the host itself: z/VM 6.4     */
-    /* has its own off when a guest first uses vectors.              */
 
   #if defined( _FEATURE_SIE )
 
@@ -2128,7 +2123,9 @@ do {                                                                  \
         if (0                                                                  \
             || !((_regs)->CR(0) & CR0_VOP)                                     \
             || !((_regs)->CR(0) & CR0_AFP)                                     \
-            || SIE_STATE_BIT_OFF( (_regs), EC1, VEC )                          \
+            || (SIE_MODE((_regs)) && (0                                        \
+                                      || !(HOST(_regs)->CR(0) & CR0_VOP)       \
+                                      || !(HOST(_regs)->CR(0) & CR0_AFP)))     \
         )                                                                      \
         {                                                                      \
             (_regs)->dxc = DXC_VECTOR_INSTRUCTION;                             \
@@ -2827,7 +2824,6 @@ int lddev_cmd (int, char **, char *);
 /* Functions in module machchk.c */
 int  ARCH_DEP( present_mck_interrupt ) (REGS *regs, U64 *mcic, U32 *xdmg, RADR *fsta);
 void machine_check_crwpend (void);
-const char* inject_machine_check( unsigned cpu, U64 mcic, U32 xdmg, U64 fsta );
 void build_attach_chrpt( DEVBLK *dev );
 void build_detach_chrpt( DEVBLK *dev );
 void build_chp_reset_chrpt( BYTE chpid, int solicited, int found );
@@ -3239,7 +3235,6 @@ DEF_INST( move_with_optional_specifications );
 
 #if defined( FEATURE_028_TOD_CLOCK_STEER_FACILITY )
 DEF_INST( perform_timing_facility_function );
-DEF_INST( perform_timing_facility_function_rrf );
 #endif
 
 #if defined( FEATURE_031_EXTRACT_CPU_TIME_FACILITY )

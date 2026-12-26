@@ -740,12 +740,12 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00829 "Command cannot be issued once system has been IPLed"
 #define HHC00830 "System cannot be IPLed once shadow file commands have been issued"
 #define HHC00831 "Hercules needs to be restarted before proceeding"
-#define HHC00832 "Processor %s%02X: Affine crash v1 prefix %016"PRIX64" wait %016"PRIX64" cause %s code %016"PRIX64" flags %02X: %s%s"
-#define HHC00833 "Processor %s%02X: Affine crash old PSW %s %s R14 %s R15 %s"
+//efine HHC00832 (available)
+//efine HHC00833 (available)
 #define HHC00834 "Processor %s%02X: %s"
 #define HHC00835 "Processor %s%02X: aie invalidated; instruction being refetched"
-#define HHC00836 "Processor %s%02X: Affine %s stack %016"PRIX64" return addresses%s: %s"
-#define HHC00837 "Processor %s%02X: Affine crash record unavailable or incompatible"
+//efine HHC00836 (available)
+//efine HHC00837 (available)
 //efine HHC00838 (available)
 #define HHC00839 "Processor %s%02X: ipl failed: %s" // (bad IPL PSW)
 #define HHC00840 "Processor %s%02X: External interrupt: interrupt key"
