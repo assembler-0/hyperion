@@ -57,6 +57,7 @@ host:
     mvc   0x200(4,%r7), 0x8c(%r5)                # guest's interruption code
     mvc   0x204(4,%r7), 0x90(%r5)                # and data-exception code
     xc    0x8c(8,%r5), 0x8c(%r5)
+    mvc   0x218(8,%r7), 0xcc(%r10)          # what the host is told
 
     # 4: enabled there, but not in the guest's CR0.
     mvi   0x4d(%r10), 0x02

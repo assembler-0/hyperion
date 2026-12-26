@@ -15,7 +15,7 @@ runtest     2
 
 *Compare
 r 7000.8
-*Want "Interception codes of cases 1 to 5" 00040404 04200000
+*Want "Interception codes of cases 1 to 5" 00040408 04200000
 r a000.10
 *Want "V0: floating-point half from the CPU" 80808080 80808080 01010101 01010101
 r a010.10
@@ -35,7 +35,9 @@ r a100.10
 r a110.10
 *Want "V16 managed by the host" 90909090 90909090 90909090 90909090
 r a200.10
-*Want "Data exceptions X'FE' without either control" 00060007 000000FE 00060007 000000FE
+*Want "Data exception X'FE': the host's case, then the guest's" 00000000 00000000 00060007 000000FE
+r a218.8
+*Want "What the host is told" 00060007 000000FE
 r a210.6
 *Want "Validity interception" 01101310 0000
 *Done

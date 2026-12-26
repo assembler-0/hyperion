@@ -1062,6 +1062,12 @@ bool    intercept;                      /* False for virtual pgmint  */
 #ifdef FEATURE_BASIC_FP_EXTENSIONS
             && !(code == PGM_DATA_EXCEPTION && (regs->dxc == 1 || regs->dxc == 2) && (regs->CR(0) & CR0_AFP) && !(HOSTREGS->CR(0) & CR0_AFP))
 #endif
+#if defined( FEATURE_129_ZVECTOR_FACILITY )
+            /* The guest wants to use vectors, but its state description does
+               not enable them yet: the host may do so at this first use.  */
+            && !(code == PGM_DATA_EXCEPTION && regs->dxc == DXC_VECTOR_INSTRUCTION
+                && (regs->CR(0) & CR0_AFP) && (regs->CR(0) & CR0_VOP) && SIE_FEAT_BIT_OFF( regs, EC1, VEC ))
+#endif
             && !SIE_FEAT_BIT_ON( regs, IC0, PGMALL )
 
 #if !defined( _FEATURE_PROTECTION_INTERCEPTION_CONTROL )
