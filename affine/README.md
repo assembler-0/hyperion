@@ -12,8 +12,7 @@ any change. Our changes are the files in `affine/patches`, applied in order.
 | `0004-mckinject` | Panel command to inject machine checks |
 | `0005-ostailor-affine` | Shows the crash record of an Affine kernel |
 | `0006-diag-318` | Accepts the CP name and version codes |
-| `0007-ptff-b9b9` | PTFF with register operands. IBM defines no such instruction |
-| `0008-sie-vectors` | A guest under SIE has vectors if its host says so |
+| `0007-sie-vectors` | A guest under SIE has vectors if its host says so |
 
 To build and install:
 
@@ -25,7 +24,7 @@ To build and install:
 
 `make check` runs the tests of Hercules. It needs a program named `rexx`.
 
-To get the newest official source, with our changes on top:
+To get the newest patches and the newest official source:
 
     affine/patches.sh update
 

@@ -32,7 +32,7 @@ diff --git a/hstructs.h b/hstructs.h
 index 11f687ad..92b2c8e5 100644
 --- a/hstructs.h
 +++ b/hstructs.h
-@@ -323,6 +323,19 @@ struct REGS {                           /* Processor registers       */
+@@ -323,6 +323,11 @@ struct REGS {                           /* Processor registers       */
          U64     waittime;               /* Wait time in interval     */
          U64     waittime_accumulated;   /* Wait time accumulated     */
  
@@ -40,14 +40,6 @@ index 11f687ad..92b2c8e5 100644
 +        U8      cpnc;                   /* CP Name Code (0=reserved, 4=Linux, etc.) */
 +        U8      cpvc;                   /* CP Version Code */
 +        U8      cpnc_valid;             /* 1 if DIAG 318 was issued */
-+
-+        /* PTFF timing facility data */
-+        U64     ptff_physical_clock;    /* Physical TOD clock */
-+        S64     ptff_tod_offset;        /* TOD offset (guest vs host) */
-+        S64     ptff_epoch_diff;        /* TOD epoch difference */
-+        S16     ptff_leap_seconds;      /* Leap seconds */
-+        S16     ptff_utc_offset;        /* UTC offset in minutes */
-+        U64     ptff_avail_funcs;       /* Bitmask of available PTFF functions */
 +
          CACHE_ALIGN
          DAT     dat;                    /* Fields for DAT use        */
