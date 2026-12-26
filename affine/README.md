@@ -23,6 +23,8 @@ To build and install:
     sudo make -j1 install
     sudo setcap cap_net_admin+ep /usr/local/bin/hercifc
 
+`make check` runs the tests of Hercules. It needs a program named `rexx`.
+
 To get the newest official source, with our changes on top:
 
     affine/patches.sh update
